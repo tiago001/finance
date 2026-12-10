@@ -1,7 +1,3 @@
-use argon2::{Config, Variant, Version};
-use entity::users::Users;
-use ring::rand;
-use ring::rand::SecureRandom;
 use rocket::form::Form;
 use rocket::http::{Cookie, CookieJar};
 use rocket::request::FlashMessage;
@@ -12,15 +8,15 @@ use serde_json::json;
 use time::{OffsetDateTime, PrimitiveDateTime};
 
 use crate::db::Logs;
-use crate::guards::auth::{
-    remove_user_id_cookie, remove_user_name_cookie, set_user_id_cookie, set_user_name_cookie,
-};
+use crate::guards::auth::{end_session, start_session};
 use crate::guards::{AuthenticatedUser, UnauthenticatedUser};
+use crate::error::Error;
+use crate::password;
+use crate::repositories::users;
 use crate::templating::Template;
 
 pub fn routes() -> Vec<Route> {
     routes![
-        get_user_info,
         create_account,
         verify_account,
         logout,
@@ -37,8 +33,7 @@ pub fn redirect_to_login() -> Redirect {
 
 #[post("/logout")]
 pub async fn logout(cookies: &CookieJar<'_>) -> Flash<Redirect> {
-    remove_user_id_cookie(cookies);
-    remove_user_name_cookie(cookies);
+    end_session(cookies);
     Flash::success(Redirect::to("/login"), "Logged out succesfully!")
 }
 
@@ -59,6 +54,18 @@ fn register_error(cookies: &CookieJar<'_>, email: Option<&str>, name: Option<&st
     Flash::error(Redirect::to("/register"), msg.to_string())
 }
 
+/// Reads a form value saved by `login_error`/`register_error` and removes it,
+/// so it refills the form only once.
+fn take_cookie(cookies: &CookieJar<'_>, name: &'static str) -> String {
+    let value = cookies
+        .get(name)
+        .map(|c| c.value().to_string())
+        .unwrap_or_default();
+    cookies.remove(name);
+
+    value
+}
+
 #[derive(FromForm)]
 pub struct InfoLogin {
     pub email: String,
@@ -71,47 +78,23 @@ pub async fn create_account(
     mut db: Connection<Logs>,
     cookies: &CookieJar<'_>,
     user_form: Form<InfoLogin>,
-) -> Flash<Redirect> {
+) -> Result<Flash<Redirect>, Error> {
     let user = user_form.into_inner();
 
     if user.email.is_empty() || user.password.is_empty() || user.name.is_none() {
-        return register_error(cookies, Some(&user.email), user.name.as_deref(), "Please enter a valid email and password");
+        return Ok(register_error(cookies, Some(&user.email), user.name.as_deref(), "Please enter a valid email and password"));
     }
 
-    let stored_user: Option<Users> = match sqlx::query_as!(
-        Users,
-        "SELECT id, email, password, name FROM users WHERE email = ?",
-        user.email
-    )
-    .fetch_one(db.as_mut())
-    .await
-    {
-        Ok(model) => Some(model),
-        Err(_) => None,
-    };
+    let stored_user = users::find_by_email(db.as_mut(), &user.email).await?;
 
     if stored_user.is_some() {
-        return register_error(cookies, Some(&user.email), user.name.as_deref(), "User already registered");
+        return Ok(register_error(cookies, Some(&user.email), user.name.as_deref(), "User already registered"));
     }
 
-    let mut salt = [0u8; 16];
-    let rng = rand::SystemRandom::new();
-    rng.fill(&mut salt).unwrap();
-
-    let hash_config = Config {
-        ad: &[],
-        hash_length: 32,
-        lanes: 1,
-        mem_cost: 65536,
-        secret: &[],
-        time_cost: 1,
-        variant: Variant::Argon2id,
-        version: Version::Version13,
-    };
-    let hash = match argon2::hash_encoded(user.password.as_bytes(), &salt, &hash_config) {
+    let hash = match password::hash(&user.password) {
         Ok(result) => result,
         Err(_) => {
-            return register_error(cookies, Some(&user.email), user.name.as_deref(), "Issue creating account");
+            return Ok(register_error(cookies, Some(&user.email), user.name.as_deref(), "Issue creating account"));
         }
     };
 
@@ -122,10 +105,9 @@ pub async fn create_account(
         user.name
     )
     .execute(db.as_mut())
-    .await
-    .unwrap();
+    .await?;
 
-    Flash::success(Redirect::to("/login"), "Account created succesfully!")
+    Ok(Flash::success(Redirect::to("/login"), "Account created succesfully!"))
 }
 
 #[post("/verifyaccount", data = "<user_form>")]
@@ -133,51 +115,18 @@ pub async fn verify_account(
     mut db: Connection<Logs>,
     cookies: &CookieJar<'_>,
     user_form: Form<InfoLogin>,
-) -> Flash<Redirect> {
+) -> Result<Flash<Redirect>, Error> {
     let user = user_form.into_inner();
 
-    let stored_user = match sqlx::query_as!(
-        Users,
-        "SELECT id, email, password, name FROM users WHERE email = ?;",
-        user.email
-    )
-    .fetch_one(db.as_mut())
-    .await
-    {
-        Ok(model) => Some(model),
-        Err(_) => None,
+    let stored_user = users::find_by_email(db.as_mut(), &user.email).await?;
+
+    let stored_hash = stored_user.as_ref().map(|u| u.password.as_str());
+    let is_password_correct = password::verify(stored_hash, &user.password);
+
+    let stored_user = match stored_user {
+        Some(stored_user) if is_password_correct => stored_user,
+        _ => return Ok(login_error(cookies, Some(user.email))),
     };
-
-    let is_password_correct = match stored_user {
-        Some(ref model) => {
-            match argon2::verify_encoded(&model.password, user.password.as_bytes()) {
-                Ok(result) => result,
-                Err(_) => false,
-            }
-        },
-        None => {
-            // Mitigate timing attacks by performing a dummy hash
-            let dummy_salt = [0u8; 16];
-            let hash_config = Config {
-                ad: &[],
-                hash_length: 32,
-                lanes: 1,
-                mem_cost: 65536,
-                secret: &[],
-                time_cost: 1,
-                variant: Variant::Argon2id,
-                version: Version::Version13,
-            };
-            let _ = argon2::hash_encoded(user.password.as_bytes(), &dummy_salt, &hash_config);
-            false
-        }
-    };
-
-    if !is_password_correct {
-        return login_error(cookies, Some(user.email));
-    }
-
-    let stored_user = stored_user.unwrap();
 
     let now = OffsetDateTime::now_utc();
 
@@ -187,32 +136,15 @@ pub async fn verify_account(
         PrimitiveDateTime::new(now.date(), now.time())
     )
     .execute(db.as_mut())
-    .await
-    .unwrap();
+    .await?;
 
-    set_user_id_cookie(cookies, stored_user.id);
-    set_user_name_cookie(cookies, stored_user.name);
-    Flash::success(Redirect::to("/"), "Logged in succesfully!")
-}
-
-#[get("/get_user_info")]
-pub async fn get_user_info(mut db: Connection<Logs>, user: AuthenticatedUser) -> String {
-    let user = sqlx::query_as!(
-        Users,
-        "SELECT id, email, password, name FROM users WHERE id = ?",
-        user.user_id
-    )
-    .fetch_one(db.as_mut())
-    .await
-    .unwrap();
-
-    serde_json::to_string(&user).unwrap()
+    start_session(cookies, stored_user.id, stored_user.name);
+    Ok(Flash::success(Redirect::to("/"), "Logged in succesfully!"))
 }
 
 #[get("/login")]
 pub async fn login(flash: Option<FlashMessage<'_>>, _user: UnauthenticatedUser, cookies: &CookieJar<'_>) -> Template {
-    let email = cookies.get("login_email").map(|c| c.value().to_string()).unwrap_or_default();
-    cookies.remove(Cookie::from("login_email"));
+    let email = take_cookie(cookies, "login_email");
 
     Template::render(
         "login",
@@ -227,11 +159,9 @@ pub async fn login_logged_user(_user: AuthenticatedUser) -> Redirect {
 
 #[get("/register")]
 pub async fn register(flash: Option<FlashMessage<'_>>, _user: UnauthenticatedUser, cookies: &CookieJar<'_>) -> Template {
-    let email = cookies.get("register_email").map(|c| c.value().to_string()).unwrap_or_default();
-    cookies.remove(Cookie::from("register_email"));
+    let email = take_cookie(cookies, "register_email");
 
-    let name = cookies.get("register_name").map(|c| c.value().to_string()).unwrap_or_default();
-    cookies.remove(Cookie::from("register_name"));
+    let name = take_cookie(cookies, "register_name");
 
     Template::render(
         "register",

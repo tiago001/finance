@@ -1,13 +1,13 @@
 
 use entity::income_view::IncomeView;
-use rocket::http::Status;
 use rocket::Route;
 use rocket_db_pools::{sqlx, Connection};
 use time::{PrimitiveDateTime, OffsetDateTime};
 
 use crate::guards::AuthenticatedUser;
-use crate::repositories::{incomes, found_or_404};
+use crate::repositories::incomes;
 use crate::db::Logs;
+use crate::error::Error;
 
 pub fn routes() -> Vec<Route> {
     routes![
@@ -20,29 +20,29 @@ pub fn routes() -> Vec<Route> {
 }
 
 #[post("/save_income?<obs>&<category_id>&<value>&<date>")]
-pub async fn save_income(mut db: Connection<Logs>, category_id: Option<i64>, obs: Option<&str>, value: f64, date: &str, user: AuthenticatedUser) -> String {
+pub async fn save_income(mut db: Connection<Logs>, category_id: Option<i64>, obs: Option<&str>, value: f64, date: &str, user: AuthenticatedUser) -> Result<String, Error> {
     let now = OffsetDateTime::now_utc(); //.to_offset(offset!(-3))
 
     sqlx::query!("INSERT INTO incomes
         (obs, category_id, value, `date`, user_id, created_date)
         VALUES(?, ?, ?, ?, ?, ?)",
         obs, category_id, value, date, user.user_id, PrimitiveDateTime::new(now.date(), now.time()))
-        .execute(db.as_mut()).await.unwrap();
+        .execute(db.as_mut()).await?;
 
-    "ok".to_string()
+    Ok("ok".to_string())
 }
 
 #[get("/search_income")]
-pub async fn search_income(mut db: Connection<Logs>, user: AuthenticatedUser) -> String {
+pub async fn search_income(mut db: Connection<Logs>, user: AuthenticatedUser) -> Result<String, Error> {
 
     let stream: Vec<IncomeView> = sqlx::query_as!(IncomeView,
             "SELECT * FROM incomes_view WHERE user_id = ? ORDER BY date desc, id desc",
             user.user_id
         )
         .fetch_all(db.as_mut())
-        .await.unwrap();
+        .await?;
 
-    serde_json::to_string(&stream).unwrap()
+    Ok(serde_json::to_string(&stream).unwrap())
 }
 
 /// Updates only the fields that were sent; missing ones keep their current value.
@@ -55,7 +55,7 @@ pub async fn edit_income(
     category_id: Option<i64>,
     date: Option<&str>,
     user: AuthenticatedUser,
-) -> String {
+) -> Result<String, Error> {
     sqlx::query!(
         "UPDATE incomes
         SET obs = COALESCE(?, obs),
@@ -71,10 +71,9 @@ pub async fn edit_income(
         user.user_id
     )
     .execute(db.as_mut())
-    .await
-    .unwrap();
+    .await?;
 
-    "ok".to_string()
+    Ok("ok".to_string())
 }
 
 #[get("/get_income?<id>")]
@@ -82,17 +81,19 @@ pub async fn get_income(
     mut db: Connection<Logs>,
     id: i64,
     user: AuthenticatedUser,
-) -> Result<String, Status> {
-    let income = found_or_404(incomes::find_by_id(db.as_mut(), user.user_id, id).await)?;
+) -> Result<String, Error> {
+    let income = incomes::find_by_id(db.as_mut(), user.user_id, id)
+        .await?
+        .ok_or(Error::NotFound)?;
 
     Ok(serde_json::to_string(&income).unwrap())
 }
 
 #[post("/delete_income?<id>")]
-pub async fn delete_income(mut db: Connection<Logs>,id: i64, user: AuthenticatedUser) -> String {
+pub async fn delete_income(mut db: Connection<Logs>,id: i64, user: AuthenticatedUser) -> Result<String, Error> {
 
     sqlx::query!("DELETE from incomes WHERE id = ? and user_id = ?",
-        id, user.user_id).execute(db.as_mut()).await.unwrap();
+        id, user.user_id).execute(db.as_mut()).await?;
 
-    "ok".to_string()
+    Ok("ok".to_string())
 }

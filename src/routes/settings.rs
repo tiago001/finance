@@ -15,6 +15,7 @@ use crate::guards::AuthenticatedUser;
 use crate::repositories::{categories, settings};
 
 use crate::db::Logs;
+use crate::error::Error;
 use crate::templating::Template;
 
 pub fn routes() -> Vec<Route> {
@@ -36,7 +37,7 @@ pub async fn save_category(
     name: String,
     category_type: String,
     user: AuthenticatedUser,
-) -> Status {
+) -> Result<Status, Error> {
     let now = OffsetDateTime::now_utc();
 
     if id.is_some() {
@@ -50,8 +51,7 @@ pub async fn save_category(
             category_type
         )
         .execute(db.as_mut())
-        .await
-        .unwrap();
+        .await?;
     } else {
         let stream = sqlx::query_as!(
             Categories,
@@ -61,8 +61,7 @@ pub async fn save_category(
             category_type
         )
         .fetch_all(db.as_mut())
-        .await
-        .unwrap();
+        .await?;
 
         if stream.is_empty() {
             sqlx::query!(
@@ -75,14 +74,13 @@ pub async fn save_category(
                 PrimitiveDateTime::new(now.date(), now.time())
             )
             .execute(db.as_mut())
-            .await
-            .unwrap();
+            .await?;
         } else {
-            return Status::Conflict;
+            return Ok(Status::Conflict);
         }
     }
 
-    Status::Ok
+    Ok(Status::Ok)
 }
 
 #[post("/delete_category?<id>")]
@@ -90,7 +88,7 @@ pub async fn delete_category(
     mut db: Connection<Logs>,
     id: Option<i64>,
     user: AuthenticatedUser,
-) -> Status {
+) -> Result<Status, Error> {
     sqlx::query!(
         "UPDATE expenses
         SET category_id = null
@@ -99,8 +97,7 @@ pub async fn delete_category(
         id
     )
     .execute(db.as_mut())
-    .await
-    .unwrap();
+    .await?;
 
     sqlx::query!(
         "DELETE FROM categories WHERE id = ? and user_id = ?",
@@ -108,12 +105,11 @@ pub async fn delete_category(
         user.user_id
     )
     .execute(db.as_mut())
-    .await
-    .unwrap();
+    .await?;
 
     // TODO remover categoria das despesas e receitas
 
-    Status::Ok
+    Ok(Status::Ok)
 }
 
 #[post("/save_settings?<budget>")]
@@ -121,10 +117,8 @@ pub async fn save_settings(
     mut db: Connection<Logs>,
     budget: Option<f64>,
     user: AuthenticatedUser,
-) -> String {
-    let stored = settings::find_by_user(db.as_mut(), user.user_id)
-        .await
-        .unwrap();
+) -> Result<String, Error> {
+    let stored = settings::find_by_user(db.as_mut(), user.user_id).await?;
 
     if stored.is_none() {
         sqlx::query!(
@@ -133,8 +127,7 @@ pub async fn save_settings(
             budget.unwrap()
         )
         .execute(db.as_mut())
-        .await
-        .unwrap();
+        .await?;
     } else {
         sqlx::query!(
             "UPDATE settings SET budget = ? WHERE user_id = ?",
@@ -142,11 +135,10 @@ pub async fn save_settings(
             user.user_id
         )
         .execute(db.as_mut())
-        .await
-        .unwrap();
+        .await?;
     }
 
-    "ok".to_string()
+    Ok("ok".to_string())
 }
 
 #[get("/get_settings")]
@@ -200,7 +192,7 @@ pub async fn save_budget_categories(
 }
 
 #[post("/import_expenses")]
-pub async fn import_expenses(mut db: Connection<Logs>, user: AuthenticatedUser) -> Status {
+pub async fn import_expenses(mut db: Connection<Logs>, user: AuthenticatedUser) -> Result<Status, Error> {
     #[derive(Debug, serde::Deserialize)]
     struct Record {
         #[serde(alias = "Id")]
@@ -241,7 +233,7 @@ pub async fn import_expenses(mut db: Connection<Logs>, user: AuthenticatedUser) 
                 user.user_id, record.category
             )
             .fetch_optional(db.as_mut())
-            .await.unwrap();
+            .await?;
 
         let category_id = if let Some(category) = category {
             Some(category.id)
@@ -266,10 +258,9 @@ pub async fn import_expenses(mut db: Connection<Logs>, user: AuthenticatedUser) 
             PrimitiveDateTime::new(now.date(), now.time())
         )
         .execute(db.as_mut())
-        .await
-        .unwrap();
+        .await?;
         // }
     }
 
-    Status::Ok
+    Ok(Status::Ok)
 }

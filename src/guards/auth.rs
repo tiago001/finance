@@ -1,11 +1,13 @@
-use std::ops::Add;
-
 use rocket::http::{Cookie, CookieJar, Status};
 use rocket::request::{FromRequest, Outcome};
 use rocket::Request;
 use time::{Duration, OffsetDateTime};
 
 use crate::error::Error;
+
+const USER_ID_COOKIE: &str = "user_id";
+const USER_NAME_COOKIE: &str = "name";
+const SESSION_DURATION: Duration = Duration::hours(48);
 
 pub struct AuthenticatedUser {
     pub user_id: i64,
@@ -18,10 +20,10 @@ impl<'r> FromRequest<'r> for AuthenticatedUser {
 
     async fn from_request(req: &'r Request<'_>) -> Outcome<Self, Self::Error> {
         let cookies = req.cookies();
-        let user_id_cookie = match get_user_id_cookie(cookies) {
+        let user_id_cookie = match cookies.get_private(USER_ID_COOKIE) {
             Some(result) => result,
             None => {
-                return Outcome::Error((Status::Unauthorized, Error::UnauthenticatedError.into()))
+                return Outcome::Error((Status::Unauthorized, Error::Unauthenticated.into()))
             }
         };
 
@@ -30,10 +32,10 @@ impl<'r> FromRequest<'r> for AuthenticatedUser {
             Err(err) => return Outcome::Error((Status::Unauthorized, err.into())),
         };
 
-        let logged_in_username = match get_user_name_cookie(cookies) {
+        let logged_in_username = match cookies.get_private(USER_NAME_COOKIE) {
             Some(result) => result,
             None => {
-                return Outcome::Error((Status::Unauthorized, Error::UnauthenticatedError.into()))
+                return Outcome::Error((Status::Unauthorized, Error::Unauthenticated.into()))
             }
         };
 
@@ -52,61 +54,33 @@ impl<'r> FromRequest<'r> for UnauthenticatedUser {
 
     async fn from_request(req: &'r Request<'_>) -> Outcome<Self, Self::Error> {
         let cookies = req.cookies();
-        match get_user_id_cookie(cookies) {
+        match cookies.get_private(USER_ID_COOKIE) {
             Some(..) => return Outcome::Forward(Status::PermanentRedirect),
             None => return Outcome::Success(UnauthenticatedUser {}),
         };
     }
 }
 
-fn get_user_id_cookie<'a>(cookies: &'a CookieJar) -> Option<Cookie<'a>> {
-    cookies.get_private("user_id")
+/// Logs the user in by setting the encrypted session cookies.
+pub(crate) fn start_session(cookies: &CookieJar, user_id: i64, name: String) {
+    cookies.add_private(session_cookie(USER_ID_COOKIE, user_id.to_string()));
+    cookies.add_private(session_cookie(USER_NAME_COOKIE, name));
 }
 
-pub(crate) fn set_user_id_cookie(cookies: &CookieJar, user_id: i64) {
-    let now = OffsetDateTime::now_utc().add(Duration::hours(48));
+pub(crate) fn end_session(cookies: &CookieJar) {
+    cookies.remove_private(USER_ID_COOKIE);
+    cookies.remove_private(USER_NAME_COOKIE);
+}
+
+fn session_cookie(name: &'static str, value: String) -> Cookie<'static> {
+    let mut cookie = Cookie::build((name, value))
+        .expires(OffsetDateTime::now_utc() + SESSION_DURATION)
+        .build();
+
+    // Debug builds run on plain http, where a secure cookie would not be sent
     if cfg!(not(debug_assertions)) {
-        cookies.add_private(
-            Cookie::build(("user_id", user_id.to_string()))
-                .expires(now)
-                .secure(true)
-                .build(),
-        );
-    } else {
-        cookies.add_private(
-            Cookie::build(("user_id", user_id.to_string()))
-                .expires(now)
-                .build(),
-        ); // For testing
+        cookie.set_secure(true);
     }
-}
 
-pub(crate) fn remove_user_id_cookie(cookies: &CookieJar) {
-    cookies.remove_private(Cookie::from("user_id"));
-}
-
-fn get_user_name_cookie<'a>(cookies: &'a CookieJar) -> Option<Cookie<'a>> {
-    cookies.get_private("name")
-}
-
-pub(crate) fn set_user_name_cookie(cookies: &CookieJar, name: String) {
-    let now = OffsetDateTime::now_utc().add(Duration::hours(48));
-    if cfg!(not(debug_assertions)) {
-        cookies.add_private(
-            Cookie::build(("name", name.to_string()))
-                .expires(now)
-                .secure(true)
-                .build(),
-        );
-    } else {
-        cookies.add_private(
-            Cookie::build(("name", name.to_string()))
-                .expires(now)
-                .build(),
-        ); // For testing
-    }
-}
-
-pub(crate) fn remove_user_name_cookie(cookies: &CookieJar) {
-    cookies.remove_private(Cookie::from("name"));
+    cookie
 }

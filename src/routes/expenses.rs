@@ -3,7 +3,6 @@ use std::ops::{Add, Sub};
 
 use chrono::{DateTime, Datelike, NaiveDate, NaiveDateTime, Utc};
 use entity::expense_view::ExpenseView;
-use rocket::http::Status;
 use rocket::serde::json::Json;
 use rocket::Route;
 use rocket_db_pools::{sqlx, Connection};
@@ -12,8 +11,9 @@ use serde_json::json;
 use time::{OffsetDateTime, PrimitiveDateTime};
 
 use crate::db::Logs;
+use crate::error::Error;
 use crate::guards::AuthenticatedUser;
-use crate::repositories::{expenses, found_or_404};
+use crate::repositories::expenses;
 use crate::templating::Template;
 
 pub fn routes() -> Vec<Route> {
@@ -38,7 +38,7 @@ pub async fn save_expense(
     category_id: &str,
     date: &str,
     user: AuthenticatedUser,
-) -> String {
+) -> Result<String, Error> {
     let now = OffsetDateTime::now_utc(); //.to_offset(offset!(-3))
 
     sqlx::query!(
@@ -53,10 +53,9 @@ pub async fn save_expense(
         PrimitiveDateTime::new(now.date(), now.time())
     )
     .execute(db.as_mut())
-    .await
-    .unwrap();
+    .await?;
 
-    "ok".to_string()
+    Ok("ok".to_string())
 }
 
 /// Updates only the fields that were sent; missing ones keep their current value.
@@ -69,7 +68,7 @@ pub async fn edit_expense(
     category_id: Option<i64>,
     date: Option<&str>,
     user: AuthenticatedUser,
-) -> String {
+) -> Result<String, Error> {
     sqlx::query!(
         "UPDATE expenses
         SET name = COALESCE(?, name),
@@ -85,10 +84,9 @@ pub async fn edit_expense(
         user.user_id
     )
     .execute(db.as_mut())
-    .await
-    .unwrap();
+    .await?;
 
-    "ok".to_string()
+    Ok("ok".to_string())
 }
 
 #[get("/get_expense?<id>")]
@@ -96,8 +94,10 @@ pub async fn get_expense(
     mut db: Connection<Logs>,
     id: i64,
     user: AuthenticatedUser,
-) -> Result<String, Status> {
-    let expense = found_or_404(expenses::find_by_id(db.as_mut(), user.user_id, id).await)?;
+) -> Result<String, Error> {
+    let expense = expenses::find_by_id(db.as_mut(), user.user_id, id)
+        .await?
+        .ok_or(Error::NotFound)?;
 
     Ok(serde_json::to_string(&expense).unwrap())
 }
@@ -110,7 +110,7 @@ pub async fn search_expenses(
     value1: &str,
     value2: Option<&str>,
     user: AuthenticatedUser,
-) -> String {
+) -> Result<String, Error> {
     let mut stream: Vec<ExpenseView> = vec![];
     if name == "category" {
         if category == Some("Indefinido") {
@@ -121,7 +121,7 @@ pub async fn search_expenses(
                 user.user_id
             )
             .fetch_all(db.as_mut())
-            .await.unwrap();
+            .await?;
         } else {
             stream = sqlx::query_as!(ExpenseView,
                 "SELECT * FROM expenses_view WHERE `date` between ? and ? and category = ? and user_id = ? ORDER BY date DESC, id DESC",
@@ -131,7 +131,7 @@ pub async fn search_expenses(
                 user.user_id
             )
             .fetch_all(db.as_mut())
-            .await.unwrap();
+            .await?;
         }
     } else if name == "currentMonth" {
         let naive_datetime: NaiveDateTime = NaiveDate::parse_from_str(value1, "%Y-%m-%d")
@@ -143,11 +143,11 @@ pub async fn search_expenses(
         stream = sqlx::query_as!(ExpenseView, "SELECT * FROM expenses_view WHERE user_id = ? AND MONTH(`date`) = ? AND YEAR(`date`) = ? ORDER BY date DESC, id DESC", 
         user.user_id, utc.month(), utc.year())
         .fetch_all(db.as_mut())
-        .await.unwrap();
+        .await?;
     } else if name == "lastExpenses" {
         stream = sqlx::query_as!(ExpenseView, "SELECT * FROM expenses_view WHERE user_id = ? ORDER BY date desc,created_date desc LIMIT 100", user.user_id)
         .fetch_all(db.as_mut())
-        .await.unwrap();
+        .await?;
     } else if name == "lastAddedExpenses" {
         stream = sqlx::query_as!(
             ExpenseView,
@@ -155,11 +155,10 @@ pub async fn search_expenses(
             user.user_id
         )
         .fetch_all(db.as_mut())
-        .await
-        .unwrap();
+        .await?;
     }
 
-    serde_json::to_string(&stream).unwrap()
+    Ok(serde_json::to_string(&stream).unwrap())
 }
 
 #[get("/search_expenses_category?<value1>&<value2>")]
@@ -168,7 +167,7 @@ pub async fn search_expenses_category(
     user: AuthenticatedUser,
     value1: &str,
     value2: &str,
-) -> String {
+) -> Result<String, Error> {
     #[derive(Serialize, Debug, Clone)]
     struct Record {
         category: Option<String>,
@@ -203,7 +202,7 @@ pub async fn search_expenses_category(
         FROM expenses_view WHERE `date` between ? and ? and user_id = ? group by category,month(`date`) order by 3,2",
         value1, value2, user.user_id)
         .fetch_all(db.as_mut())
-        .await.unwrap();
+        .await?;
 
     let mut expenses: Vec<ExpensesCategory> = vec![];
     let mut months: Vec<Months> = vec![];
@@ -266,21 +265,20 @@ pub async fn search_expenses_category(
         months,
     };
 
-    serde_json::to_string(&retorno).unwrap()
+    Ok(serde_json::to_string(&retorno).unwrap())
 }
 
 #[post("/delete_expense?<id>")]
-pub async fn delete_expense(mut db: Connection<Logs>, id: i64, user: AuthenticatedUser) -> String {
+pub async fn delete_expense(mut db: Connection<Logs>, id: i64, user: AuthenticatedUser) -> Result<String, Error> {
     sqlx::query!(
         "DELETE from expenses WHERE id = ? and user_id = ?",
         id,
         user.user_id
     )
     .execute(db.as_mut())
-    .await
-    .unwrap();
+    .await?;
 
-    "ok".to_string()
+    Ok("ok".to_string())
 }
 
 #[derive(Serialize, Debug, Clone)]
@@ -305,7 +303,7 @@ pub async fn get_balance(
     mut db: Connection<Logs>,
     months: u32,
     user: AuthenticatedUser,
-) -> Result<Json<BalanceResponse>, String> {
+) -> Result<Json<BalanceResponse>, Error> {
     let records = sqlx::query!(
         "SELECT sum(value) as value, month(`date`) as month, year(`date`) as year, 'incomes' as balance_type
         FROM incomes 
@@ -320,8 +318,7 @@ pub async fn get_balance(
         user.user_id, user.user_id
     )
     .fetch_all(db.as_mut())
-    .await
-    .map_err(|e| e.to_string())?;
+    .await?;
 
     let mut data_map: HashMap<(i64, i64, String), f64> = HashMap::new();
     for rec in records {
@@ -396,14 +393,13 @@ pub async fn predict_category(
     mut db: Connection<Logs>,
     name: &str,
     user: AuthenticatedUser,
-) -> Result<Json<i64>, Status> {
+) -> Result<Json<i64>, Error> {
     let category_id = sqlx::query_scalar!(
         "SELECT category_id FROM expenses_view WHERE user_id = ? AND name = ? order by id desc limit 1",
         user.user_id, name
     )
     .fetch_optional(db.as_mut())
-    .await
-    .map_err(|_| Status::InternalServerError)?
+    .await?
     .flatten()
     .unwrap_or(0);
 
@@ -437,7 +433,7 @@ pub async fn report_expenses(
     value1: &str,
     value2: Option<&str>,
     user: AuthenticatedUser,
-) -> Template {
+) -> Result<Template, Error> {
     let expenses = if category == Some("Indefinido") || category.is_none() {
         sqlx::query_as!(
             ReportExpenses,
@@ -459,8 +455,7 @@ pub async fn report_expenses(
             value2,
         )
         .fetch_all(db.as_mut())
-        .await
-        .unwrap()
+        .await?
     } else {
         sqlx::query_as!(
             ReportExpenses,
@@ -484,8 +479,7 @@ pub async fn report_expenses(
             category,
         )
         .fetch_all(db.as_mut())
-        .await
-        .unwrap()
+        .await?
     };
 
     let categories = if category == Some("Indefinido") || category.is_none() {
@@ -508,8 +502,7 @@ pub async fn report_expenses(
             value2,
         )
         .fetch_all(db.as_mut())
-        .await
-        .unwrap()
+        .await?
     } else {
         sqlx::query_as!(
             ReportCategoryExpenses,
@@ -532,15 +525,14 @@ pub async fn report_expenses(
             category,
         )
         .fetch_all(db.as_mut())
-        .await
-        .unwrap()
+        .await?
     };
 
-    Template::render(
+    Ok(Template::render(
         "pages/expense/report_expenses",
         json!({
             "expenses": expenses,
             "categories": categories
         }),
-    )
+    ))
 }

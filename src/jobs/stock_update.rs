@@ -39,28 +39,25 @@ pub async fn update() -> Result<(), Box<dyn std::error::Error>> {
     let indexes: Vec<Stocks> = serde_json::from_value(resp.get("stocks").unwrap().clone())?;
     
     for data in indexes.iter() {
-        let stock: Option<Stocks> = match sqlx::query_as!(Stocks,
+        let stock = sqlx::query_as!(Stocks,
             "SELECT * FROM stocks WHERE stock = ?",
             data.stock
         )
-        .fetch_one(&conn)
-        .await {
-            Ok(result) => Some(result),
-            Err(..) => None
-        };
+        .fetch_optional(&conn)
+        .await?;
 
         if let Some(s) = stock {
             sqlx::query!("UPDATE stocks
                 SET stock=?, name=?, `close`=?, `change`=?, volume=?, market_cap=?, logo=?, sector=?, `type`=?
                 WHERE id=?;",
                 data.stock, data.name, data.close, data.change, data.volume, data.market_cap, data.logo, data.sector, data.r#type, s.id)
-                .execute(&conn).await.unwrap();
+                .execute(&conn).await?;
         } else {
             sqlx::query!("INSERT INTO stocks
                 (stock, name, `close`, `change`, volume, market_cap, logo, sector, `type`)
                 VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?);",
                 data.stock, data.name, data.close, data.change, data.volume, data.market_cap, data.logo, data.sector, data.r#type)
-                .execute(&conn).await.unwrap();
+                .execute(&conn).await?;
         }
     }
     

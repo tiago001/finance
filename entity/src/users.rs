@@ -5,6 +5,8 @@ use rocket::FromForm;
 pub struct Users {
     pub id: i64,
     pub email: String,
+    /// Argon2 hash. Never serialized, so it cannot reach a response.
+    #[serde(skip_serializing)]
     pub password: String,
     pub name: String,
 }

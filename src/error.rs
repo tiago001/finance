@@ -1,38 +1,37 @@
+use rocket::http::Status;
+use rocket::response::{self, Responder};
 use rocket::Request;
-use rocket::http::ContentType;
-use rocket::response::{self, Responder, Response,};
-use serde_json::*;
-use std::io::Cursor;
-use self::Error::*;
+use rocket_db_pools::sqlx;
 
-#[non_exhaustive]
+/// What a handler can fail with. Return `Result<_, Error>` and use `?`.
 #[derive(thiserror::Error, Debug)]
 pub enum Error {
-    #[error("UnauthenticatedError: The operation failed because the client is not authenticated.")]
-    UnauthenticatedError
+    #[error("the client is not authenticated")]
+    Unauthenticated,
+    #[error("the record does not exist or belongs to another user")]
+    NotFound,
+    #[error("database error: {0}")]
+    Database(#[from] sqlx::Error),
 }
 
 impl Error {
-    fn message(&self) -> String {
+    fn status(&self) -> Status {
         match self {
-            UnauthenticatedError => format!("{}", self),
-            #[cfg(debug_assertions)]
-            #[allow(unreachable_patterns)]
-            _ => "undefined".into(),
+            Error::Unauthenticated => Status::Unauthorized,
+            Error::NotFound => Status::NotFound,
+            Error::Database(_) => Status::InternalServerError,
         }
     }
 }
 
 impl<'r> Responder<'r, 'static> for Error {
-    fn respond_to(self, _: &'r Request<'_>) -> response::Result<'static> {
-        let payload = to_string(&json!({
-            "status": "error",
-            "message": self.message(),
-        }))
-        .unwrap();
-        Response::build()
-            .sized_body(payload.len(), Cursor::new(payload))
-            .header(ContentType::new("application", "json"))
-            .ok()
+    /// Answers with the status only; database details go to the log, never to
+    /// the client.
+    fn respond_to(self, req: &'r Request<'_>) -> response::Result<'static> {
+        if let Error::Database(_) = self {
+            error!("{} {}: {}", req.method(), req.uri().path(), self);
+        }
+
+        Err(self.status())
     }
 }
