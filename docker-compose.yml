@@ -1,0 +1,28 @@
+# Development database. Passwords come from .env (see .env.example).
+name: finance
+
+services:
+  db:
+    image: mysql:8.0
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:3306:3306" # only reachable from this machine
+    environment:
+      MYSQL_DATABASE: finance
+      MYSQL_USER: finance
+      MYSQL_PASSWORD: ${MYSQL_PASSWORD:?set it in .env}
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:?set it in .env}
+    volumes:
+      - db-data:/var/lib/mysql
+      # Runs only when the volume is empty, that is, on the first start
+      - ./schema.sql:/docker-entrypoint-initdb.d/schema.sql:ro
+    healthcheck:
+      # TCP on purpose: it only answers after schema.sql has been imported
+      test: ["CMD", "mysqladmin", "ping", "-h127.0.0.1", "--silent"]
+      interval: 3s
+      timeout: 5s
+      retries: 20
+      start_period: 60s
+
+volumes:
+  db-data:
