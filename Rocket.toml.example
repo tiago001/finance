@@ -1,0 +1,18 @@
+[default]
+address = "127.0.0.1"
+port = 8000
+keep_alive = 5
+limits = { forms = 32768 }
+template_dir = "templates/"
+# Generate your own with: openssl rand -base64 32
+secret_key = "CHANGE_ME"
+
+[default.databases.mysql_logs]
+url = "mysql://finance:CHANGE_ME@127.0.0.1:3306/finance"
+
+[debug]
+log_level = "normal"
+
+[release]
+address = "0.0.0.0"
+log_level = "critical"
