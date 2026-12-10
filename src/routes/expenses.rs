@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 use std::ops::{Add, Sub};
 
-use chrono::{DateTime, Datelike, NaiveDate, NaiveDateTime, Utc};
+use chrono::{DateTime, Datelike, NaiveDate, Utc};
 use entity::expense_view::ExpenseView;
 use rocket::serde::json::Json;
 use rocket::Route;
@@ -13,8 +13,11 @@ use time::{OffsetDateTime, PrimitiveDateTime};
 use crate::db::Logs;
 use crate::error::Error;
 use crate::guards::AuthenticatedUser;
-use crate::repositories::expenses;
+use crate::repositories::{categories, expenses};
 use crate::templating::Template;
+
+/// 100 years, so a huge number cannot exhaust the memory.
+const MAX_BALANCE_MONTHS: u32 = 1200;
 
 pub fn routes() -> Vec<Route> {
     routes![
@@ -30,15 +33,26 @@ pub fn routes() -> Vec<Route> {
     ]
 }
 
+/// Parses a `YYYY-MM-DD` date, within the years MySQL supports.
+fn parse_date(value: &str) -> Result<NaiveDate, Error> {
+    NaiveDate::parse_from_str(value, "%Y-%m-%d")
+        .ok()
+        .filter(|date| (1000..=9999).contains(&date.year()))
+        .ok_or(Error::InvalidInput("invalid date"))
+}
+
 #[post("/save_expense?<name>&<value>&<category_id>&<date>")]
 pub async fn save_expense(
     mut db: Connection<Logs>,
     name: &str,
     value: f64,
-    category_id: &str,
+    category_id: Option<i64>,
     date: &str,
     user: AuthenticatedUser,
 ) -> Result<String, Error> {
+    let category_id = category_id.ok_or(Error::InvalidInput("missing or invalid category"))?;
+    categories::check_owner(db.as_mut(), user.user_id, category_id, "expenses").await?;
+
     let now = OffsetDateTime::now_utc(); //.to_offset(offset!(-3))
 
     sqlx::query!(
@@ -69,6 +83,10 @@ pub async fn edit_expense(
     date: Option<&str>,
     user: AuthenticatedUser,
 ) -> Result<String, Error> {
+    if let Some(category_id) = category_id {
+        categories::check_owner(db.as_mut(), user.user_id, category_id, "expenses").await?;
+    }
+
     sqlx::query!(
         "UPDATE expenses
         SET name = COALESCE(?, name),
@@ -134,14 +152,10 @@ pub async fn search_expenses(
             .await?;
         }
     } else if name == "currentMonth" {
-        let naive_datetime: NaiveDateTime = NaiveDate::parse_from_str(value1, "%Y-%m-%d")
-            .unwrap()
-            .and_hms_opt(0, 0, 0)
-            .unwrap();
-        let utc: DateTime<Utc> = DateTime::<Utc>::from_naive_utc_and_offset(naive_datetime, Utc);
+        let date = parse_date(value1)?;
 
         stream = sqlx::query_as!(ExpenseView, "SELECT * FROM expenses_view WHERE user_id = ? AND MONTH(`date`) = ? AND YEAR(`date`) = ? ORDER BY date DESC, id DESC", 
-        user.user_id, utc.month(), utc.year())
+        user.user_id, date.month(), date.year())
         .fetch_all(db.as_mut())
         .await?;
     } else if name == "lastExpenses" {
@@ -198,6 +212,8 @@ pub async fn search_expenses_category(
         sum: f64,
     }
 
+    let last_date = parse_date(value2)?;
+
     let stream = sqlx::query_as!(Record, "SELECT sum(value) as sum, category, month(`date`) as month
         FROM expenses_view WHERE `date` between ? and ? and user_id = ? group by category,month(`date`) order by 3,2",
         value1, value2, user.user_id)
@@ -208,13 +224,7 @@ pub async fn search_expenses_category(
     let mut months: Vec<Months> = vec![];
 
     for s in stream.clone().into_iter() {
-        let naive_datetime: NaiveDateTime = NaiveDate::parse_from_str(value2, "%Y-%m-%d")
-            .unwrap()
-            .and_hms_opt(0, 0, 0)
-            .unwrap();
-        let mut utc: DateTime<Utc> =
-            DateTime::<Utc>::from_naive_utc_and_offset(naive_datetime, Utc)
-                .sub(chrono::Months::new(3));
+        let mut month_date = last_date.sub(chrono::Months::new(3));
 
         let expense = expenses.iter_mut().find(|e| e.category == s.category);
         if expense.is_none() {
@@ -223,16 +233,16 @@ pub async fn search_expenses_category(
                 months: Vec::new(),
             };
             for _ in 0..3 {
-                utc = utc.add(chrono::Months::new(1));
+                month_date = month_date.add(chrono::Months::new(1));
                 e.months.push(MonthExpenses {
                     sum: Some(0.0),
-                    month: Some(utc.month() as i64),
-                    year: utc.year() as i64,
+                    month: Some(month_date.month() as i64),
+                    year: month_date.year() as i64,
                 });
                 if months.len() < 3 {
                     months.push(Months {
-                        month: utc.month() as i64,
-                        year: utc.year() as i64,
+                        month: month_date.month() as i64,
+                        year: month_date.year() as i64,
                         sum: 0.0,
                     });
                 }
@@ -243,20 +253,18 @@ pub async fn search_expenses_category(
     }
 
     for s in stream.into_iter() {
-        let expense = expenses.iter_mut().find(|e| e.category == s.category);
-        if expense.is_some() {
-            let expense_month = expense
-                .unwrap()
-                .months
-                .iter_mut()
-                .find(|m| m.month == s.month);
-
-            expense_month.unwrap().sum = s.sum;
+        // Only the three months ending at `value2` are shown; a longer range
+        // brings months that have no place in the result.
+        let expense_month = expenses
+            .iter_mut()
+            .find(|e| e.category == s.category)
+            .and_then(|e| e.months.iter_mut().find(|m| m.month == s.month));
+        if let Some(expense_month) = expense_month {
+            expense_month.sum = s.sum;
         }
 
-        let month = months.iter_mut().find(|m| m.month == s.month.unwrap());
-        if month.is_some() {
-            month.unwrap().sum += s.sum.unwrap();
+        if let Some(month) = months.iter_mut().find(|m| Some(m.month) == s.month) {
+            month.sum += s.sum.unwrap_or(0.0);
         }
     }
 
@@ -304,6 +312,10 @@ pub async fn get_balance(
     months: u32,
     user: AuthenticatedUser,
 ) -> Result<Json<BalanceResponse>, Error> {
+    if !(1..=MAX_BALANCE_MONTHS).contains(&months) {
+        return Err(Error::InvalidInput("months out of range"));
+    }
+
     let records = sqlx::query!(
         "SELECT sum(value) as value, month(`date`) as month, year(`date`) as year, 'incomes' as balance_type
         FROM incomes 

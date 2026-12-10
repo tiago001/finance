@@ -39,28 +39,31 @@ pub async fn index_pwa(mode: FetchMode, user: AuthenticatedUser) -> Template {
 }
 
 #[get("/settings")]
-pub async fn settings(mode: FetchMode, mut db: Connection<Logs>, user: AuthenticatedUser) -> Template {
-    let stream = settings_repo::find_by_user(db.as_mut(), user.user_id)
-        .await
-        .ok()
-        .flatten()
+pub async fn settings(
+    mode: FetchMode,
+    mut db: Connection<Logs>,
+    user: AuthenticatedUser,
+) -> Result<Template, Error> {
+    let settings = settings_repo::find_by_user(db.as_mut(), user.user_id)
+        .await?
         .unwrap_or(Settings {
             user_id: 0,
             budget: None,
         });
 
-    let categories: Vec<Categories> = (sqlx::query_as! {Categories,
-    "SELECT * FROM categories WHERE user_id = ?",
-    user.user_id}
+    let categories = sqlx::query_as!(
+        Categories,
+        "SELECT * FROM categories WHERE user_id = ?",
+        user.user_id
+    )
     .fetch_all(db.as_mut())
-    .await)
-        .unwrap_or_default();
+    .await?;
 
-    mode.render(
+    Ok(mode.render(
         "pages/extended/settings",
         "pages/settings",
-        json!({"username": user.name,"settings": stream, "categories": categories}),
-    )
+        json!({"username": user.name, "settings": settings, "categories": categories}),
+    ))
 }
 
 #[get("/searchexpenses")]

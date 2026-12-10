@@ -1,7 +1,8 @@
 use chrono::NaiveDate;
 use entity::categories::Categories;
 use rocket::Route;
-use rocket_db_pools::{sqlx, Connection};
+use rocket_db_pools::sqlx::{self, Connection as _};
+use rocket_db_pools::Connection;
 use std::fs::File;
 
 use entity::settings::Settings;
@@ -83,12 +84,18 @@ pub async fn save_category(
     Ok(Status::Ok)
 }
 
+/// Deletes a category. Expenses and incomes that used it stay, without one.
 #[post("/delete_category?<id>")]
 pub async fn delete_category(
     mut db: Connection<Logs>,
     id: Option<i64>,
     user: AuthenticatedUser,
 ) -> Result<Status, Error> {
+    let id = id.ok_or(Error::InvalidInput("missing category id"))?;
+
+    // All or nothing: without a commit, everything is rolled back
+    let mut transaction = db.begin().await?;
+
     sqlx::query!(
         "UPDATE expenses
         SET category_id = null
@@ -96,7 +103,17 @@ pub async fn delete_category(
         user.user_id,
         id
     )
-    .execute(db.as_mut())
+    .execute(&mut *transaction)
+    .await?;
+
+    sqlx::query!(
+        "UPDATE incomes
+        SET category_id = null
+        WHERE user_id = ? and category_id = ?",
+        user.user_id,
+        id
+    )
+    .execute(&mut *transaction)
     .await?;
 
     sqlx::query!(
@@ -104,10 +121,10 @@ pub async fn delete_category(
         id,
         user.user_id
     )
-    .execute(db.as_mut())
+    .execute(&mut *transaction)
     .await?;
 
-    // TODO remover categoria das despesas e receitas
+    transaction.commit().await?;
 
     Ok(Status::Ok)
 }
@@ -118,20 +135,22 @@ pub async fn save_settings(
     budget: Option<f64>,
     user: AuthenticatedUser,
 ) -> Result<String, Error> {
+    let budget = budget.ok_or(Error::InvalidInput("missing or invalid budget"))?;
+
     let stored = settings::find_by_user(db.as_mut(), user.user_id).await?;
 
     if stored.is_none() {
         sqlx::query!(
             "INSERT INTO settings (user_id, budget) VALUES(?, ?)",
             user.user_id,
-            budget.unwrap()
+            budget
         )
         .execute(db.as_mut())
         .await?;
     } else {
         sqlx::query!(
             "UPDATE settings SET budget = ? WHERE user_id = ?",
-            budget.unwrap(),
+            budget,
             user.user_id
         )
         .execute(db.as_mut())
@@ -142,11 +161,12 @@ pub async fn save_settings(
 }
 
 #[get("/get_settings")]
-pub async fn get_settings(mut db: Connection<Logs>, user: AuthenticatedUser) -> String {
+pub async fn get_settings(
+    mut db: Connection<Logs>,
+    user: AuthenticatedUser,
+) -> Result<String, Error> {
     let settings = settings::find_by_user(db.as_mut(), user.user_id)
-        .await
-        .ok()
-        .flatten()
+        .await?
         .unwrap_or(Settings {
             user_id: user.user_id,
             budget: Some(0.0),
@@ -166,19 +186,20 @@ pub async fn get_settings(mut db: Connection<Logs>, user: AuthenticatedUser) -> 
     //     "categories": categories,
     // });
 
-    serde_json::to_string(&settings).unwrap()
+    Ok(serde_json::to_string(&settings).unwrap())
 }
 
 #[get("/get_budget_categories")]
-pub async fn get_budget_categories(mut db: Connection<Logs>, user: AuthenticatedUser) -> Template {
-    let categories = categories::find_by_type(db.as_mut(), user.user_id, "expenses")
-        .await
-        .unwrap_or_default();
+pub async fn get_budget_categories(
+    mut db: Connection<Logs>,
+    user: AuthenticatedUser,
+) -> Result<Template, Error> {
+    let categories = categories::find_by_type(db.as_mut(), user.user_id, "expenses").await?;
 
-    Template::render(
+    Ok(Template::render(
         "pages/settings/budget_categories",
         json!({"categories": categories}),
-    )
+    ))
 }
 
 #[post("/save_budget_categories", format = "json", data = "<categories>")]

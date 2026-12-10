@@ -32,7 +32,7 @@
             {{stock.close}}
         </div>
         <div class="col-3 text-center align-content-center add-stock">
-            <button class="btn btn-sm btn-primary w-75" onclick="select_stock('{{stock.stock}}')">
+            <button class="btn btn-sm btn-primary w-75" data-stock="{{stock.stock}}" onclick="select_stock(this.dataset.stock)">
                 <i class="ti ti-plus"></i>
                 <span class="px-1">Add</span>
             </button>

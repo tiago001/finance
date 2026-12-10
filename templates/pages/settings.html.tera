@@ -31,7 +31,7 @@
             {% if category.category_type == "expenses" %}
             <div class="col-12 col-md-6 col-lg-3 py-1">
                 {{category.category}}
-                <button class="btn btn-sm btn-light py-0 float-end" onclick="open_edit_category({{category.id}}, '{{category.category}}', 'expenses')" data-bs-toggle="modal" data-bs-target="#exampleModal">
+                <button class="btn btn-sm btn-light py-0 float-end" data-category="{{category.category}}" onclick="open_edit_category({{category.id}}, this.dataset.category, 'expenses')" data-bs-toggle="modal" data-bs-target="#exampleModal">
                     <span><i class="ti ti-pencil"></i></span>
                 </button>
             </div>
@@ -56,7 +56,7 @@
             {% if category.category_type == "incomes" %}
             <div class="col-12 col-md-6 col-lg-3 py-1">
                 {{category.category}}
-                <button class="btn btn-sm btn-light py-0 float-end" onclick="open_edit_category({{category.id}}, '{{category.category}}', 'incomes')" data-bs-toggle="modal" data-bs-target="#exampleModal">
+                <button class="btn btn-sm btn-light py-0 float-end" data-category="{{category.category}}" onclick="open_edit_category({{category.id}}, this.dataset.category, 'incomes')" data-bs-toggle="modal" data-bs-target="#exampleModal">
                     <span><i class="ti ti-pencil"></i></span>
                 </button>
             </div>
@@ -90,25 +90,8 @@
 
 <script>
     function save_settings(){
-        fetch("save_settings?" + new URLSearchParams({
-            "budget": document.getElementsByClassName("budget")[0].value}),
-            {
-                method: "POST"
-            })
-            .then((response) => response.text())
-            .then((html) => {
-                Swal.fire({
-                    position: 'top-end',
-                    icon: 'success',
-                    title: 'Configuração salva com sucesso',
-                    showConfirmButton: false,
-                    timer: 2000,
-                    toast: true
-                })
-            })
-            .catch((error) => {
-                console.warn(error);
-            });
+        send_change("save_settings", {"budget": document.getElementsByClassName("budget")[0].value},
+            'Configuração salva com sucesso', 'Erro ao salvar configuração')
     }
 
     function open_budget_categories(){
@@ -154,7 +137,7 @@
         document.getElementsByClassName("modal-body")[0].innerHTML = `
         <div class="input-group mb-3">
             <span class="input-group-text" id="basic-addon1">Nome</span>
-            <input type="text" class="form-control categoryname" aria-label="nome" aria-describedby="basic-addon1" value="${category}">
+            <input type="text" class="form-control categoryname" aria-label="nome" aria-describedby="basic-addon1" value="${escape_html(category)}">
         </div>
         `;
         
@@ -206,27 +189,11 @@
   			icon: "warning"
         }).then((result) => {
             if (result.isConfirmed) {
-                fetch("delete_category?" + new URLSearchParams({
-                    "id": id}), {method: "POST", redirect: 'follow'
-                }).then((response) => {
-                    if (response.redirected) window.location.href = response.url;
-                    return
+                send_change("delete_category", {"id": id}, 'Categoria deletada com sucesso', 'Erro ao deletar categoria')
+                .then((deleted) => {
+                    if (deleted) loadPage(window.location.protocol + "//" + window.location.host+"/settings", false)
                 })
-                .then(() => {
-                    loadPage(window.location.protocol + "//" + window.location.host+"/settings", false)
-                    Swal.fire({
-                        position: 'top-end',
-                        icon: 'success',
-                        title: 'Categoria deletada com sucesso',
-                        showConfirmButton: false,
-                        timer: 2000,
-                        toast: true
-                    })
-                })
-                .catch((error) => {
-                    console.warn(error);
-                });
             }
         });
-}
+    }
 </script>

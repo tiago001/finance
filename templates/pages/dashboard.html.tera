@@ -105,10 +105,10 @@
 
                 json.categories.forEach(e => {
                     tableHTML += `<tr>
-                        <td class="border-bottom-0 py-1"><h6 class="fw-normal mb-0 text-truncate" style="max-width: 120px;">${e.category}</h6></td>`;
+                        <td class="border-bottom-0 py-1"><h6 class="fw-normal mb-0 text-truncate" style="max-width: 120px;">${escape_html(e.category)}</h6></td>`;
 
                     e.months.forEach(m => {
-                        tableHTML += `<td class="border-bottom-0 text-end py-1" onclick="search_expenses('${e.category}',${m.year},${m.month})">
+                        tableHTML += `<td class="border-bottom-0 text-end py-1" data-category="${escape_html(e.category)}" onclick="search_expenses(this.dataset.category,${m.year},${m.month})">
                             <span class="cursor-pointer">${m.sum === 0 ? '-' : m.sum.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span>
                         </td>`;
                     });
@@ -160,7 +160,7 @@
                             tableHTML2 += `<tr>
                                 <td class="border-bottom-0 py-1">
                                     <span style="display:inline-block; width:12px; height:12px; background-color:${color}; border-radius:50%; margin-right:5px; vertical-align: middle;"></span>
-                                    <span class="fw-normal mb-0 text-truncate" style="max-width: 120px; display: inline-block; vertical-align: middle;">${e.category}</span>
+                                    <span class="fw-normal mb-0 text-truncate" style="max-width: 120px; display: inline-block; vertical-align: middle;">${escape_html(e.category)}</span>
                                 </td>
                                 <td class="border-bottom-0 text-end py-1">${m.sum.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</td>
                                 <td class="border-bottom-0 text-end py-1">${(m.sum * 100 / totalMes).toFixed(1)}%</td>
@@ -214,7 +214,7 @@
         let enddate = new Date(year, (month + 1), 0, 0, 0).toISOString().split("T")[0]
 
         if (category != null) {
-            loadPage(window.location.protocol + "//" + window.location.host + "/searchexpenses?category=" + category.replace(" ", "+") + "&startdate=" + startdate + "&enddate=" + enddate, true)
+            loadPage(window.location.protocol + "//" + window.location.host + "/searchexpenses?category=" + encodeURIComponent(category) + "&startdate=" + startdate + "&enddate=" + enddate, true)
         } else {
             loadPage(window.location.protocol + "//" + window.location.host + "/searchexpenses?startdate=" + startdate + "&enddate=" + enddate, true)
         }

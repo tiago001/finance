@@ -5,7 +5,7 @@ use rocket_db_pools::{sqlx, Connection};
 use time::{PrimitiveDateTime, OffsetDateTime};
 
 use crate::guards::AuthenticatedUser;
-use crate::repositories::incomes;
+use crate::repositories::{categories, incomes};
 use crate::db::Logs;
 use crate::error::Error;
 
@@ -21,6 +21,10 @@ pub fn routes() -> Vec<Route> {
 
 #[post("/save_income?<obs>&<category_id>&<value>&<date>")]
 pub async fn save_income(mut db: Connection<Logs>, category_id: Option<i64>, obs: Option<&str>, value: f64, date: &str, user: AuthenticatedUser) -> Result<String, Error> {
+    if let Some(category_id) = category_id {
+        categories::check_owner(db.as_mut(), user.user_id, category_id, "incomes").await?;
+    }
+
     let now = OffsetDateTime::now_utc(); //.to_offset(offset!(-3))
 
     sqlx::query!("INSERT INTO incomes
@@ -56,6 +60,10 @@ pub async fn edit_income(
     date: Option<&str>,
     user: AuthenticatedUser,
 ) -> Result<String, Error> {
+    if let Some(category_id) = category_id {
+        categories::check_owner(db.as_mut(), user.user_id, category_id, "incomes").await?;
+    }
+
     sqlx::query!(
         "UPDATE incomes
         SET obs = COALESCE(?, obs),

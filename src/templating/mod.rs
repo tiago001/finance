@@ -55,6 +55,16 @@ fn walk_and_collect(
     Ok(())
 }
 
+fn new_tera() -> Tera {
+    let mut tera = Tera::default();
+    // By default Tera only escapes names ending in .html, and ours are used
+    // without extension ("pages/home"). An empty suffix matches every name.
+    tera.autoescape_on([""]);
+    tera.register_filter("tofixed", tofixed);
+    tera.register_filter("format_date", format_date);
+    tera
+}
+
 fn load_templates(tera: &mut Tera, dir_path: &str) {
     let base_path = Path::new(dir_path);
     let mut raw_templates = Vec::new();
@@ -83,9 +93,7 @@ impl Template {
         F: FnOnce(&mut Tera) + Send + Sync + 'static,
     {
         rocket::fairing::AdHoc::on_ignite("Tera Templates", |rocket| async move {
-            let mut tera = Tera::default();
-            tera.register_filter("tofixed", tofixed);
-            tera.register_filter("format_date", format_date);
+            let mut tera = new_tera();
             f(&mut tera);
             load_templates(&mut tera, "templates");
             rocket.manage(tera)
@@ -123,12 +131,7 @@ impl<'r> Responder<'r, 'static> for Template {
                 .ok(),
             Err(e) => {
                 eprintln!("Template rendering error for '{}': {:?}", self.name, e);
-                let err_body = format!("<h1>Template Error</h1><pre>{:?}</pre>", e);
-                Response::build()
-                    .status(Status::InternalServerError)
-                    .header(ContentType::HTML)
-                    .sized_body(err_body.len(), Cursor::new(err_body))
-                    .ok()
+                Err(Status::InternalServerError)
             }
         }
     }
@@ -140,14 +143,37 @@ mod tests {
 
     #[test]
     fn test_template_loading_and_inheritance() {
-        let mut tera = Tera::default();
-        tera.register_filter("tofixed", tofixed);
-        tera.register_filter("format_date", format_date);
+        let mut tera = new_tera();
         load_templates(&mut tera, "templates");
 
         let names: Vec<_> = tera.get_template_names().collect();
         assert!(names.contains(&"base"));
         assert!(names.contains(&"index"));
         assert!(names.contains(&"pages/home"));
+    }
+
+    #[test]
+    fn values_are_escaped_in_every_template() {
+        let mut tera = new_tera();
+        load_templates(&mut tera, "templates");
+        let attack = r#""><script>alert('x')</script>"#;
+
+        let context = serde_json::json!({"email": attack, "message": null});
+        let login = tera
+            .render("login", &Context::from_serialize(&context).unwrap())
+            .unwrap();
+        assert!(login.contains("&lt;script&gt;alert("));
+        assert!(!login.contains(attack));
+
+        // .tera without .html
+        let context = serde_json::json!({
+            "categories": [],
+            "income": {"value": 1.0, "date": "2026-01-01", "obs": attack, "category_id": null},
+        });
+        let income = tera
+            .render("pages/income/edit_income", &Context::from_serialize(&context).unwrap())
+            .unwrap();
+        assert!(income.contains("&lt;script&gt;alert("));
+        assert!(!income.contains(attack));
     }
 }

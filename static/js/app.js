@@ -8,54 +8,87 @@ function initTooltips() {
     })
 }
 
+// Use it on every text that goes into an HTML string, in the content or inside
+// a quoted attribute. Text inside an onclick is not safe even with it: put the
+// text in a data- attribute and read it with this.dataset.
+function escape_html(text){
+    const entities = {'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}
+    return String(text ?? "").replace(/[&<>"']/g, (c) => entities[c])
+}
+
+// Sends a change to the server and tells the user whether it was saved.
+// Resolves to true only when the server accepted it.
+function send_change(url, params, successMessage, errorMessage){
+    return fetch(url + "?" + new URLSearchParams(params), {method: "POST", redirect: 'follow'})
+        .then((response) => {
+            if (response.redirected) { // session expired
+                window.location.href = response.url
+                return false
+            }
+            if (!response.ok) {
+                mensagemErro(errorMessage)
+                return false
+            }
+            mensagemSucesso(successMessage)
+            return true
+        })
+        .catch((error) => {
+            console.warn(error)
+            mensagemErro(errorMessage)
+            return false
+        })
+}
+
 function edit_expense(id){
-    fetch("edit_expense?" + new URLSearchParams({
+    send_change("edit_expense", {
         "id": id,
         "name": document.getElementsByClassName("editnome")[0].value,
         "value": document.getElementsByClassName("editmoney_value")[0].value,
         "category_id": document.getElementsByClassName("editcategory")[0].value,
-        "date": document.getElementsByClassName("editdate")[0].value}),
-    {
-        method: "POST"
-    })
-    .then((response) => response.text())
-    .then(() => {
-        search_expenses()
-        Swal.fire({
-            position: 'top-end',
-            icon: 'success',
-            title: 'Despesa alterada com sucesso',
-            showConfirmButton: false,
-            timer: 2000,
-            toast: true
-        })
-    })
-    .catch((error) => {
-        console.warn(error);
-    });
+        "date": document.getElementsByClassName("editdate")[0].value
+    }, 'Despesa alterada com sucesso', 'Erro ao alterar despesa')
+    .then((saved) => { if (saved) search_expenses() })
 }
 
 function delete_expense(id){
-    fetch("delete_expense?" + new URLSearchParams({
-        "id": id}), {method: "POST", redirect: 'follow'})
-        .then((response) => {
-            if (response.redirected) window.location.href = response.url;
-            return
-        })
-        .then(() => {
-            search_expenses()
-            Swal.fire({
-                position: 'top-end',
-                icon: 'success',
-                title: 'Despesa deletada com sucesso',
-                showConfirmButton: false,
-                timer: 2000,
-                toast: true
-            })
-        })
-        .catch((error) => {
-            console.warn(error);
-        });
+    send_change("delete_expense", {"id": id}, 'Despesa deletada com sucesso', 'Erro ao deletar despesa')
+    .then((saved) => { if (saved) search_expenses() })
+}
+
+// Lets the user edit the name and value directly in the expense list. If the
+// change is not saved, the text goes back to what it was.
+function init_inline_edit(){
+    $('.name, .valor').on('focus', function(e){
+        e.target.originalText = e.target.textContent
+    })
+
+    $('.name').on('blur', function(e){
+        const name = e.target.textContent.trim()
+        if (name != e.target.originalText.trim()) {
+            save_inline_edit(e.target, {"name": name})
+        }
+    })
+
+    $('.valor').on('blur', function(e){
+        const value = parse_money(e.target.textContent)
+        if (!isNaN(value) && value != parse_money(e.target.originalText)) {
+            e.target.textContent = value.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
+            save_inline_edit(e.target, {"value": value.toFixed(2)})
+        }
+    })
+}
+
+function save_inline_edit(element, change){
+    const originalText = element.originalText
+
+    send_change("edit_expense", {"id": element.getAttribute("expense"), ...change},
+        'Despesa salva com sucesso', 'Erro ao salvar despesa')
+    .then((saved) => { if (!saved) element.textContent = originalText })
+}
+
+// "1.234,56" -> 1234.56
+function parse_money(text){
+    return parseFloat(text.trim().replace(/\./g, '').replace(',', '.'))
 }
 
 function open_edit_expense(id){
@@ -72,6 +105,17 @@ function open_edit_expense(id){
     
     $(".modal .btn-primary")[0].setAttribute('onclick',`edit_expense(${id})`)
     $(".modal .btn-danger")[0].setAttribute('onclick',`delete_expense(${id})`)
+}
+
+function mensagemSucesso(mensagem){
+    Swal.fire({
+        position: 'top-end',
+        icon: 'success',
+        title: mensagem,
+        showConfirmButton: false,
+        timer: 2000,
+        toast: true
+    })
 }
 
 function mensagemErro(mensagem){
