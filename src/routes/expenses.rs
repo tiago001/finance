@@ -5,14 +5,30 @@ use chrono::{DateTime, Datelike, NaiveDate, NaiveDateTime, Utc};
 use entity::expense_view::ExpenseView;
 use rocket::http::Status;
 use rocket::serde::json::Json;
+use rocket::Route;
 use rocket_db_pools::{sqlx, Connection};
 use serde::Serialize;
 use serde_json::json;
 use time::{OffsetDateTime, PrimitiveDateTime};
 
 use crate::db::Logs;
-use crate::user_routes::AuthenticatedUser;
-use crate::Template;
+use crate::guards::AuthenticatedUser;
+use crate::repositories::{expenses, found_or_404};
+use crate::templating::Template;
+
+pub fn routes() -> Vec<Route> {
+    routes![
+        save_expense,
+        get_expense,
+        search_expenses,
+        search_expenses_category,
+        edit_expense,
+        delete_expense,
+        get_balance,
+        predict_category,
+        report_expenses,
+    ]
+}
 
 #[post("/save_expense?<name>&<value>&<category_id>&<date>")]
 pub async fn save_expense(
@@ -43,6 +59,7 @@ pub async fn save_expense(
     "ok".to_string()
 }
 
+/// Updates only the fields that were sent; missing ones keep their current value.
 #[post("/edit_expense?<id>&<name>&<value>&<category_id>&<date>")]
 pub async fn edit_expense(
     mut db: Connection<Logs>,
@@ -53,67 +70,36 @@ pub async fn edit_expense(
     date: Option<&str>,
     user: AuthenticatedUser,
 ) -> String {
-    if name.is_some() && value.is_some() && category_id.is_some() && date.is_some() {
-        sqlx::query!("UPDATE expenses SET name = ?, value = ?, category_id = ?, `date` = ? WHERE id = ? and user_id = ?",
-            name, value, category_id, date, id, user.user_id).execute(db.as_mut()).await.unwrap();
-    } else if name.is_some() {
-        sqlx::query!(
-            "UPDATE expenses SET name = ? WHERE id = ? and user_id = ?",
-            name,
-            id,
-            user.user_id
-        )
-        .execute(db.as_mut())
-        .await
-        .unwrap();
-    } else if value.is_some() {
-        sqlx::query!(
-            "UPDATE expenses SET value = ? WHERE id = ? and user_id = ?",
-            value,
-            id,
-            user.user_id
-        )
-        .execute(db.as_mut())
-        .await
-        .unwrap();
-    } else if category_id.is_some() {
-        sqlx::query!(
-            "UPDATE expenses SET category_id = ? WHERE id = ? and user_id = ?",
-            category_id,
-            id,
-            user.user_id
-        )
-        .execute(db.as_mut())
-        .await
-        .unwrap();
-    } else if date.is_some() {
-        sqlx::query!(
-            "UPDATE expenses SET date = ? WHERE id = ? and user_id = ?",
-            date,
-            id,
-            user.user_id
-        )
-        .execute(db.as_mut())
-        .await
-        .unwrap();
-    }
+    sqlx::query!(
+        "UPDATE expenses
+        SET name = COALESCE(?, name),
+            value = COALESCE(?, value),
+            category_id = COALESCE(?, category_id),
+            `date` = COALESCE(?, `date`)
+        WHERE id = ? and user_id = ?",
+        name,
+        value,
+        category_id,
+        date,
+        id,
+        user.user_id
+    )
+    .execute(db.as_mut())
+    .await
+    .unwrap();
 
     "ok".to_string()
 }
 
 #[get("/get_expense?<id>")]
-pub async fn get_expense(mut db: Connection<Logs>, id: i64, user: AuthenticatedUser) -> String {
-    let stream = sqlx::query_as!(
-        ExpenseView,
-        "SELECT * FROM expenses_view WHERE user_id = ? AND id = ?",
-        user.user_id,
-        id
-    )
-    .fetch_one(db.as_mut())
-    .await
-    .unwrap();
+pub async fn get_expense(
+    mut db: Connection<Logs>,
+    id: i64,
+    user: AuthenticatedUser,
+) -> Result<String, Status> {
+    let expense = found_or_404(expenses::find_by_id(db.as_mut(), user.user_id, id).await)?;
 
-    serde_json::to_string(&stream).unwrap()
+    Ok(serde_json::to_string(&expense).unwrap())
 }
 
 #[get("/search_expenses?<name>&<value1>&<value2>&<category>")]

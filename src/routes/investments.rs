@@ -1,54 +1,51 @@
+use entity::stocks::Stocks;
+use rocket::http::Status;
+use rocket::Route;
 use rocket_db_pools::{sqlx, Connection};
 
 use serde_json::json;
 
 use crate::db::Logs;
-use crate::user_routes::AuthenticatedUser;
-use crate::Template;
+use crate::guards::AuthenticatedUser;
+use crate::repositories::{found_or_404, investments, stocks};
+use crate::templating::Template;
 
-use entity::{investments::Investment, stocks::Stocks};
+pub fn routes() -> Vec<Route> {
+    routes![
+        add_investment,
+        search_investment,
+        save_investment,
+    ]
+}
 
 #[get("/add_investment?<id>&<stock>")]
 pub async fn add_investment(
     mut db: Connection<Logs>,
-    _user: AuthenticatedUser,
+    user: AuthenticatedUser,
     id: Option<i64>,
     stock: Option<String>,
-) -> Template {
-    if id.is_some() {
-        let investment = sqlx::query_as!(
-            Investment,
-            "SELECT id, stock, name, quantity, user_id
-            FROM investments where id = ?",
-            id.unwrap()
-        )
-        .fetch_one(db.as_mut())
-        .await
-        .unwrap();
+) -> Result<Template, Status> {
+    if let Some(id) = id {
+        let investment =
+            found_or_404(investments::find_by_id(db.as_mut(), user.user_id, id).await)?;
 
-        return Template::render(
+        return Ok(Template::render(
             "pages/investment/save_investment",
             json!({"investment": investment}),
-        );
-    } else if stock.is_some() {
-        let stock =
-            sqlx::query_as!(Stocks,
-            "SELECT id, stock, name, `close`, `change`, volume, market_cap, logo, sector, `type`
-            FROM stocks
-            where stock = ?",
-            stock
-        )
-            .fetch_one(db.as_mut())
-            .await
-            .unwrap();
+        ));
+    } else if let Some(stock) = stock {
+        let stock = found_or_404(stocks::find_by_ticker(db.as_mut(), &stock).await)?;
 
-        return Template::render(
+        return Ok(Template::render(
             "pages/investment/save_investment",
             json!({"investment": stock}),
-        );
+        ));
     }
 
-    Template::render("pages/investment/search_investment", json!({}))
+    Ok(Template::render(
+        "pages/investment/search_investment",
+        json!({}),
+    ))
 }
 
 #[get("/search_investment?<stock>")]
@@ -76,42 +73,26 @@ pub async fn search_investment(
 #[get("/get_investment?<id>&<stock>")]
 pub async fn get_investment(
     mut db: Connection<Logs>,
-    _user: AuthenticatedUser,
+    user: AuthenticatedUser,
     id: Option<i64>,
     stock: String,
-) -> Template {
-    if id.is_some() {
-        let investment = sqlx::query_as!(
-            Investment,
-            "SELECT id, stock, name, quantity, user_id
-            FROM investments where id = ?",
-            id.unwrap()
-        )
-        .fetch_one(db.as_mut())
-        .await
-        .unwrap();
+) -> Result<Template, Status> {
+    if let Some(id) = id {
+        let investment =
+            found_or_404(investments::find_by_id(db.as_mut(), user.user_id, id).await)?;
 
-        return Template::render(
+        return Ok(Template::render(
             "pages/investment/save_investment.html",
             json!({"investment": investment}),
-        );
+        ));
     }
 
-    let stock = sqlx::query_as!(
-        Stocks,
-        "SELECT id, stock, name, `close`, `change`, volume, market_cap, logo, sector, `type`
-            FROM stocks
-            where stock = ?",
-        stock
-    )
-    .fetch_one(db.as_mut())
-    .await
-    .unwrap();
+    let stock = found_or_404(stocks::find_by_ticker(db.as_mut(), &stock).await)?;
 
-    Template::render(
+    Ok(Template::render(
         "pages/investment/save_investment.html",
         json!({"investment": stock}),
-    )
+    ))
 }
 
 #[post("/save_investment?<id>&<stock>&<quantity>")]
@@ -121,17 +102,8 @@ pub async fn save_investment(
     user: AuthenticatedUser,
     stock: String,
     quantity: i64,
-) -> String {
-    let stock = sqlx::query_as!(
-        Stocks,
-        "SELECT id, stock, name, `close`, `change`, volume, market_cap, logo, sector, `type`
-            FROM stocks
-            where stock = ?",
-        stock
-    )
-    .fetch_one(db.as_mut())
-    .await
-    .unwrap();
+) -> Result<String, Status> {
+    let stock = found_or_404(stocks::find_by_ticker(db.as_mut(), &stock).await)?;
 
     if id.is_some() {
         println!("TODO update investment {}", id.unwrap());
@@ -151,5 +123,5 @@ pub async fn save_investment(
         .unwrap();
     }
 
-    "ok".to_string()
+    Ok("ok".to_string())
 }

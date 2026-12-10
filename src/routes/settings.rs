@@ -1,5 +1,6 @@
 use chrono::NaiveDate;
 use entity::categories::Categories;
+use rocket::Route;
 use rocket_db_pools::{sqlx, Connection};
 use std::fs::File;
 
@@ -10,11 +11,23 @@ use time::{OffsetDateTime, PrimitiveDateTime};
 
 use rocket::serde::json::Json;
 
-use crate::user_routes::AuthenticatedUser;
+use crate::guards::AuthenticatedUser;
+use crate::repositories::{categories, settings};
 
 use crate::db::Logs;
-use crate::Template;
+use crate::templating::Template;
 
+pub fn routes() -> Vec<Route> {
+    routes![
+        save_settings,
+        get_settings,
+        save_category,
+        delete_category,
+        get_budget_categories,
+        save_budget_categories,
+        import_expenses,
+    ]
+}
 
 #[post("/save_category?<id>&<name>&<category_type>")]
 pub async fn save_category(
@@ -109,16 +122,11 @@ pub async fn save_settings(
     budget: Option<f64>,
     user: AuthenticatedUser,
 ) -> String {
-    let stream = sqlx::query_as!(
-        Settings,
-        "SELECT * FROM settings WHERE user_id = ?",
-        user.user_id
-    )
-    .fetch_all(db.as_mut())
-    .await
-    .unwrap();
+    let stored = settings::find_by_user(db.as_mut(), user.user_id)
+        .await
+        .unwrap();
 
-    if stream.is_empty() {
+    if stored.is_none() {
         sqlx::query!(
             "INSERT INTO settings (user_id, budget) VALUES(?, ?)",
             user.user_id,
@@ -143,20 +151,14 @@ pub async fn save_settings(
 
 #[get("/get_settings")]
 pub async fn get_settings(mut db: Connection<Logs>, user: AuthenticatedUser) -> String {
-    let settings: Settings = match sqlx::query_as!(
-        Settings,
-        "SELECT * FROM settings WHERE user_id = ?",
-        user.user_id
-    )
-    .fetch_one(db.as_mut())
-    .await
-    {
-        Ok(result) => result,
-        Err(..) => Settings {
+    let settings = settings::find_by_user(db.as_mut(), user.user_id)
+        .await
+        .ok()
+        .flatten()
+        .unwrap_or(Settings {
             user_id: user.user_id,
             budget: Some(0.0),
-        },
-    };
+        });
 
     // let categories: Vec<Categories> = match sqlx::query_as! {Categories,
     //     "SELECT * FROM categories WHERE user_id = ?",
@@ -177,15 +179,12 @@ pub async fn get_settings(mut db: Connection<Logs>, user: AuthenticatedUser) -> 
 
 #[get("/get_budget_categories")]
 pub async fn get_budget_categories(mut db: Connection<Logs>, user: AuthenticatedUser) -> Template {
-    let categories: Vec<Categories> = (sqlx::query_as! {Categories,
-    "SELECT * FROM categories WHERE user_id = ? and category_type = 'expenses'",
-    user.user_id}
-    .fetch_all(db.as_mut())
-    .await)
+    let categories = categories::find_by_type(db.as_mut(), user.user_id, "expenses")
+        .await
         .unwrap_or_default();
 
     Template::render(
-        "pages/settings/budget_categorties",
+        "pages/settings/budget_categories",
         json!({"categories": categories}),
     )
 }

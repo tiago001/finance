@@ -1,3 +1,5 @@
+pub mod filters;
+
 use rocket::http::{ContentType, Status};
 use rocket::request::Request;
 use rocket::response::{Responder, Response};
@@ -7,7 +9,7 @@ use std::io::Cursor;
 use std::path::Path;
 use tera::{Context, Tera};
 
-use crate::filters::{format_date, tofixed};
+use self::filters::{format_date, tofixed};
 
 #[derive(Debug)]
 pub struct Template {

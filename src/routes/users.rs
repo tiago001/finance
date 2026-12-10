@@ -1,137 +1,38 @@
-use std::ops::Add;
-
+use argon2::{Config, Variant, Version};
 use entity::users::Users;
 use ring::rand;
 use ring::rand::SecureRandom;
 use rocket::form::Form;
+use rocket::http::{Cookie, CookieJar};
 use rocket::request::FlashMessage;
-use rocket::{
-    http::{Cookie, CookieJar},
-    request::{FromRequest, Outcome},
-    response::{Flash, Redirect},
-    Request,
-};
+use rocket::response::{Flash, Redirect};
+use rocket::Route;
 use rocket_db_pools::{sqlx, Connection};
 use serde_json::json;
 use time::{OffsetDateTime, PrimitiveDateTime};
 
-use argon2::{Config, Variant, Version};
-
-use rocket::http::Status;
-
-use time::Duration;
-
-use crate::error::Error;
-
 use crate::db::Logs;
-use crate::Template;
+use crate::guards::auth::{
+    remove_user_id_cookie, remove_user_name_cookie, set_user_id_cookie, set_user_name_cookie,
+};
+use crate::guards::{AuthenticatedUser, UnauthenticatedUser};
+use crate::templating::Template;
+
+pub fn routes() -> Vec<Route> {
+    routes![
+        get_user_info,
+        create_account,
+        verify_account,
+        logout,
+        login,
+        login_logged_user,
+        register,
+        register_logged_user,
+    ]
+}
 
 pub fn redirect_to_login() -> Redirect {
     Redirect::to("/login")
-}
-
-pub struct AuthenticatedUser {
-    pub user_id: i64,
-    pub name: String,
-}
-
-#[rocket::async_trait]
-impl<'r> FromRequest<'r> for AuthenticatedUser {
-    type Error = anyhow::Error;
-
-    async fn from_request(req: &'r Request<'_>) -> Outcome<Self, Self::Error> {
-        let cookies = req.cookies();
-        let user_id_cookie = match get_user_id_cookie(cookies) {
-            Some(result) => result,
-            None => {
-                return Outcome::Error((Status::Unauthorized, Error::UnauthenticatedError.into()))
-            }
-        };
-
-        let logged_in_user_id = match user_id_cookie.value().parse::<i64>() {
-            Ok(result) => result,
-            Err(err) => return Outcome::Error((Status::Unauthorized, err.into())),
-        };
-
-        let logged_in_username = match get_user_name_cookie(cookies) {
-            Some(result) => result,
-            None => {
-                return Outcome::Error((Status::Unauthorized, Error::UnauthenticatedError.into()))
-            }
-        };
-
-        return Outcome::Success(AuthenticatedUser {
-            user_id: logged_in_user_id,
-            name: logged_in_username.value().to_string(),
-        });
-    }
-}
-
-pub struct UnauthenticatedUser {}
-
-#[rocket::async_trait]
-impl<'r> FromRequest<'r> for UnauthenticatedUser {
-    type Error = anyhow::Error;
-
-    async fn from_request(req: &'r Request<'_>) -> Outcome<Self, Self::Error> {
-        let cookies = req.cookies();
-        match get_user_id_cookie(cookies) {
-            Some(..) => return Outcome::Forward(Status::PermanentRedirect),
-            None => return Outcome::Success(UnauthenticatedUser {}),
-        };
-    }
-}
-
-fn get_user_id_cookie<'a>(cookies: &'a CookieJar) -> Option<Cookie<'a>> {
-    cookies.get_private("user_id")
-}
-
-fn set_user_id_cookie(cookies: &CookieJar, user_id: i64) {
-    let now = OffsetDateTime::now_utc().add(Duration::hours(48));
-    if cfg!(not(debug_assertions)) {
-        cookies.add_private(
-            Cookie::build(("user_id", user_id.to_string()))
-                .expires(now)
-                .secure(true)
-                .build(),
-        );
-    } else {
-        cookies.add_private(
-            Cookie::build(("user_id", user_id.to_string()))
-                .expires(now)
-                .build(),
-        ); // For testing
-    }
-}
-
-fn remove_user_id_cookie(cookies: &CookieJar) {
-    cookies.remove_private(Cookie::from("user_id"));
-}
-
-fn get_user_name_cookie<'a>(cookies: &'a CookieJar) -> Option<Cookie<'a>> {
-    cookies.get_private("name")
-}
-
-fn set_user_name_cookie(cookies: &CookieJar, name: String) {
-    let now = OffsetDateTime::now_utc().add(Duration::hours(48));
-    if cfg!(not(debug_assertions)) {
-        cookies.add_private(
-            Cookie::build(("name", name.to_string()))
-                .expires(now)
-                .secure(true)
-                .build(),
-        );
-    } else {
-        cookies.add_private(
-            Cookie::build(("name", name.to_string()))
-                .expires(now)
-                .build(),
-        ); // For testing
-    }
-}
-
-fn remove_user_name_cookie(cookies: &CookieJar) {
-    cookies.remove_private(Cookie::from("name"));
 }
 
 #[post("/logout")]
