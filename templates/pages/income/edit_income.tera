@@ -14,7 +14,7 @@
     <select class="form-select editcategory" aria-label="Default select example">
         <option value="Indefinido" selected>Selecione a categoria</option>
         {% for category in categories %}
-            <option value="{{category.id}}" {% if category.id == income.category_id %}selected{% endif %}>{{category.category}}</option>
+            <option value="{{category.id}}" {% if category.id == income.category_id %}selected{% endif %}>{{category.category}}{% if not category.active %} (desativada){% endif %}</option>
         {% endfor %}
     </select>
 </div>

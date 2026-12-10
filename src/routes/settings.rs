@@ -1,8 +1,7 @@
 use chrono::NaiveDate;
 use entity::categories::Categories;
 use rocket::Route;
-use rocket_db_pools::sqlx::{self, Connection as _};
-use rocket_db_pools::Connection;
+use rocket_db_pools::{sqlx, Connection};
 use std::fs::File;
 
 use entity::settings::Settings;
@@ -25,6 +24,7 @@ pub fn routes() -> Vec<Route> {
         get_settings,
         save_category,
         delete_category,
+        set_category_active,
         get_budget_categories,
         save_budget_categories,
         import_expenses,
@@ -54,9 +54,8 @@ pub async fn save_category(
         .execute(db.as_mut())
         .await?;
     } else {
-        let stream = sqlx::query_as!(
-            Categories,
-            "SELECT * FROM categories WHERE user_id = ? and category = ? and category_type = ?",
+        let stream = sqlx::query_scalar!(
+            "SELECT id FROM categories WHERE user_id = ? and category = ? and category_type = ?",
             user.user_id,
             name,
             category_type
@@ -84,7 +83,8 @@ pub async fn save_category(
     Ok(Status::Ok)
 }
 
-/// Deletes a category. Expenses and incomes that used it stay, without one.
+/// Deletes a category that was never used. If an expense or income has it, the
+/// database refuses and the answer is 409; `set_category_active` is the way then.
 #[post("/delete_category?<id>")]
 pub async fn delete_category(
     mut db: Connection<Logs>,
@@ -93,38 +93,41 @@ pub async fn delete_category(
 ) -> Result<Status, Error> {
     let id = id.ok_or(Error::InvalidInput("missing category id"))?;
 
-    // All or nothing: without a commit, everything is rolled back
-    let mut transaction = db.begin().await?;
-
-    sqlx::query!(
-        "UPDATE expenses
-        SET category_id = null
-        WHERE user_id = ? and category_id = ?",
-        user.user_id,
-        id
-    )
-    .execute(&mut *transaction)
-    .await?;
-
-    sqlx::query!(
-        "UPDATE incomes
-        SET category_id = null
-        WHERE user_id = ? and category_id = ?",
-        user.user_id,
-        id
-    )
-    .execute(&mut *transaction)
-    .await?;
-
-    sqlx::query!(
+    let result = sqlx::query!(
         "DELETE FROM categories WHERE id = ? and user_id = ?",
         id,
         user.user_id
     )
-    .execute(&mut *transaction)
+    .execute(db.as_mut())
     .await?;
 
-    transaction.commit().await?;
+    if result.rows_affected() == 0 {
+        return Err(Error::NotFound);
+    }
+
+    Ok(Status::Ok)
+}
+
+/// Disables or enables a category. Records that have it are not changed.
+#[post("/set_category_active?<id>&<active>")]
+pub async fn set_category_active(
+    mut db: Connection<Logs>,
+    id: i64,
+    active: bool,
+    user: AuthenticatedUser,
+) -> Result<Status, Error> {
+    let result = sqlx::query!(
+        "UPDATE categories SET active = ? WHERE id = ? and user_id = ?",
+        active,
+        id,
+        user.user_id
+    )
+    .execute(db.as_mut())
+    .await?;
+
+    if result.rows_affected() == 0 {
+        return Err(Error::NotFound);
+    }
 
     Ok(Status::Ok)
 }
@@ -194,7 +197,7 @@ pub async fn get_budget_categories(
     mut db: Connection<Logs>,
     user: AuthenticatedUser,
 ) -> Result<Template, Error> {
-    let categories = categories::find_by_type(db.as_mut(), user.user_id, "expenses").await?;
+    let categories = categories::find_selectable(db.as_mut(), user.user_id, "expenses", None).await?;
 
     Ok(Template::render(
         "pages/settings/budget_categories",
@@ -249,18 +252,12 @@ pub async fn import_expenses(mut db: Connection<Logs>, user: AuthenticatedUser) 
         // .await.unwrap();
 
         // if stream.is_none() {
-        let category = sqlx::query_as!(Categories,
-                "SELECT * FROM categories WHERE user_id = ? and category_type = 'expenses' and category = ?",
+        let category_id = sqlx::query_scalar!(
+                "SELECT id FROM categories WHERE user_id = ? and category_type = 'expenses' and category = ?",
                 user.user_id, record.category
             )
             .fetch_optional(db.as_mut())
             .await?;
-
-        let category_id = if let Some(category) = category {
-            Some(category.id)
-        } else {
-            None
-        };
 
         let now = OffsetDateTime::now_utc();
 

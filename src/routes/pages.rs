@@ -1,6 +1,7 @@
-use entity::{categories::Categories, investments::Investment, settings::Settings};
+use entity::{investments::Investment, settings::Settings};
 use rocket::Route;
 use rocket_db_pools::{sqlx, Connection};
+use serde::Serialize;
 use serde_json::json;
 
 use crate::db::Logs;
@@ -38,6 +39,16 @@ pub async fn index_pwa(mode: FetchMode, user: AuthenticatedUser) -> Template {
     index(mode, user).await
 }
 
+#[derive(Serialize)]
+struct SettingsCategory {
+    id: i64,
+    category: String,
+    category_type: String,
+    active: bool,
+    /// Has expenses or incomes, so it can only be disabled, not deleted.
+    in_use: bool,
+}
+
 #[get("/settings")]
 pub async fn settings(
     mode: FetchMode,
@@ -52,8 +63,13 @@ pub async fn settings(
         });
 
     let categories = sqlx::query_as!(
-        Categories,
-        "SELECT * FROM categories WHERE user_id = ?",
+        SettingsCategory,
+        r#"SELECT c.id, c.category, c.category_type, c.active as "active: bool",
+            (EXISTS(SELECT 1 FROM expenses e WHERE e.category_id = c.id)
+            OR EXISTS(SELECT 1 FROM incomes i WHERE i.category_id = c.id)) as "in_use!: bool"
+        FROM categories c
+        WHERE c.user_id = ?
+        ORDER BY c.active DESC, c.id"#,
         user.user_id
     )
     .fetch_all(db.as_mut())
@@ -87,7 +103,7 @@ pub async fn addexpenses(
     mode: FetchMode,
     user: AuthenticatedUser,
 ) -> Result<Template, Error> {
-    let categories = categories::find_by_type(db.as_mut(), user.user_id, "expenses").await?;
+    let categories = categories::find_selectable(db.as_mut(), user.user_id, "expenses", None).await?;
 
     Ok(mode.render(
         "pages/extended/add_expense",
@@ -111,11 +127,17 @@ pub async fn editexpense(
     user: AuthenticatedUser,
     id: i64,
 ) -> Result<Template, Error> {
-    let categories = categories::find_by_type(db.as_mut(), user.user_id, "expenses").await?;
-
     let expense = expenses::find_by_id(db.as_mut(), user.user_id, id)
         .await?
         .ok_or(Error::NotFound)?;
+
+    let categories = categories::find_selectable(
+        db.as_mut(),
+        user.user_id,
+        "expenses",
+        expense.category_id,
+    )
+    .await?;
 
     Ok(Template::render(
         "pages/expense/edit_expense",
@@ -129,11 +151,17 @@ pub async fn editincome(
     user: AuthenticatedUser,
     id: i64,
 ) -> Result<Template, Error> {
-    let categories = categories::find_by_type(db.as_mut(), user.user_id, "incomes").await?;
-
     let income = incomes::find_by_id(db.as_mut(), user.user_id, id)
         .await?
         .ok_or(Error::NotFound)?;
+
+    let categories = categories::find_selectable(
+        db.as_mut(),
+        user.user_id,
+        "incomes",
+        income.category_id,
+    )
+    .await?;
 
     Ok(Template::render(
         "pages/income/edit_income",
@@ -143,7 +171,7 @@ pub async fn editincome(
 
 #[get("/income")]
 pub async fn income(mut db: Connection<Logs>, mode: FetchMode, user: AuthenticatedUser) -> Result<Template, Error> {
-    let categories = categories::find_by_type(db.as_mut(), user.user_id, "incomes").await?;
+    let categories = categories::find_selectable(db.as_mut(), user.user_id, "incomes", None).await?;
 
     Ok(mode.render(
         "pages/extended/income",

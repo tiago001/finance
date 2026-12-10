@@ -5,7 +5,11 @@ use rocket_db_pools::Database;
 use rocket_prometheus::PrometheusMetrics;
 use rocket_sentry::RocketSentry;
 
-use finance::{db::Logs, jobs, routes, templating::Template};
+use finance::{
+    db::{self, Logs},
+    jobs, routes,
+    templating::Template,
+};
 
 #[rocket::launch]
 async fn rocket() -> _ {
@@ -22,6 +26,7 @@ async fn rocket() -> _ {
 
     rocket::build()
         .attach(Logs::init())
+        .attach(db::migrations())
         .mount("/", routes::all())
         .register("/", routes::catchers())
         .mount("/", FileServer::from("static")) // Enable for development

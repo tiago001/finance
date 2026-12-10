@@ -1,10 +1,8 @@
--- Finance database structure (MySQL 8.0.23 or newer).
--- Import it into an empty database. It never drops anything: if the tables
--- already exist, it stops with an error.
+-- The structure from before migrations existed. Databases that already have
+-- these tables keep them as they are: nothing is dropped or recreated, only the
+-- two views are redefined.
 
-SET NAMES utf8mb4;
-
-CREATE TABLE `users` (
+CREATE TABLE IF NOT EXISTS `users` (
   `id` bigint NOT NULL AUTO_INCREMENT,
   `email` varchar(100) NOT NULL,
   `password` varchar(255) NOT NULL,
@@ -12,7 +10,7 @@ CREATE TABLE `users` (
   PRIMARY KEY (`id`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
 
-CREATE TABLE `login_history` (
+CREATE TABLE IF NOT EXISTS `login_history` (
   `id` bigint NOT NULL AUTO_INCREMENT,
   `user_id` bigint NOT NULL,
   `date` datetime NOT NULL,
@@ -21,7 +19,7 @@ CREATE TABLE `login_history` (
   CONSTRAINT `login_history_FK` FOREIGN KEY (`user_id`) REFERENCES `users` (`id`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
 
-CREATE TABLE `settings` (
+CREATE TABLE IF NOT EXISTS `settings` (
   `my_row_id` bigint unsigned NOT NULL AUTO_INCREMENT INVISIBLE,
   `user_id` bigint NOT NULL,
   `budget` double DEFAULT NULL,
@@ -31,7 +29,7 @@ CREATE TABLE `settings` (
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
 
 -- category_type is 'expenses' or 'incomes'
-CREATE TABLE `categories` (
+CREATE TABLE IF NOT EXISTS `categories` (
   `id` bigint NOT NULL AUTO_INCREMENT,
   `user_id` bigint NOT NULL,
   `category` varchar(100) NOT NULL,
@@ -43,7 +41,7 @@ CREATE TABLE `categories` (
   CONSTRAINT `category_expenses_users_FK` FOREIGN KEY (`user_id`) REFERENCES `users` (`id`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
 
-CREATE TABLE `expenses` (
+CREATE TABLE IF NOT EXISTS `expenses` (
   `id` bigint NOT NULL AUTO_INCREMENT,
   `name` varchar(255) NOT NULL,
   `value` double NOT NULL,
@@ -59,7 +57,7 @@ CREATE TABLE `expenses` (
   CONSTRAINT `expenses_FK` FOREIGN KEY (`user_id`) REFERENCES `users` (`id`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
 
-CREATE TABLE `incomes` (
+CREATE TABLE IF NOT EXISTS `incomes` (
   `id` bigint NOT NULL AUTO_INCREMENT,
   `obs` varchar(255) DEFAULT NULL,
   `value` double NOT NULL,
@@ -75,7 +73,7 @@ CREATE TABLE `incomes` (
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
 
 -- Filled by the daily job in src/jobs/stock_update.rs
-CREATE TABLE `stocks` (
+CREATE TABLE IF NOT EXISTS `stocks` (
   `id` bigint NOT NULL AUTO_INCREMENT,
   `stock` varchar(10) NOT NULL,
   `name` varchar(50) NOT NULL,
@@ -89,7 +87,7 @@ CREATE TABLE `stocks` (
   PRIMARY KEY (`id`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
 
-CREATE TABLE `investments` (
+CREATE TABLE IF NOT EXISTS `investments` (
   `id` bigint NOT NULL AUTO_INCREMENT,
   `stock` varchar(100) NOT NULL,
   `name` varchar(100) DEFAULT NULL,
@@ -100,7 +98,7 @@ CREATE TABLE `investments` (
   CONSTRAINT `investments_users_FK` FOREIGN KEY (`user_id`) REFERENCES `users` (`id`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
 
-CREATE VIEW `expenses_view` AS
+CREATE OR REPLACE VIEW `expenses_view` AS
 SELECT
   `e`.`id` AS `id`,
   `e`.`name` AS `name`,
@@ -113,7 +111,7 @@ SELECT
 FROM `expenses` `e`
 LEFT JOIN `categories` `c` ON `e`.`category_id` = `c`.`id`;
 
-CREATE VIEW `incomes_view` AS
+CREATE OR REPLACE VIEW `incomes_view` AS
 SELECT
   `i`.`id` AS `id`,
   `i`.`obs` AS `obs`,

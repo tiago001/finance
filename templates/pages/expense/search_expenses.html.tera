@@ -17,7 +17,7 @@
         <select class="form-select category_select" aria-label="Default select example">
             <option value="Indefinido" selected>Todas categorias</option>
             {% for category in categories %}
-            <option value="{{category.category}}">{{category.category}}</option>
+            <option value="{{category.category}}">{{category.category}}{% if not category.active %} (desativada){% endif %}</option>
             {% endfor %}
         </select>
     </div>

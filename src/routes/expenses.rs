@@ -51,7 +51,7 @@ pub async fn save_expense(
     user: AuthenticatedUser,
 ) -> Result<String, Error> {
     let category_id = category_id.ok_or(Error::InvalidInput("missing or invalid category"))?;
-    categories::check_owner(db.as_mut(), user.user_id, category_id, "expenses").await?;
+    categories::check_available(db.as_mut(), user.user_id, category_id, "expenses").await?;
 
     let now = OffsetDateTime::now_utc(); //.to_offset(offset!(-3))
 
@@ -84,7 +84,14 @@ pub async fn edit_expense(
     user: AuthenticatedUser,
 ) -> Result<String, Error> {
     if let Some(category_id) = category_id {
-        categories::check_owner(db.as_mut(), user.user_id, category_id, "expenses").await?;
+        let expense = expenses::find_by_id(db.as_mut(), user.user_id, id)
+            .await?
+            .ok_or(Error::NotFound)?;
+
+        // Keeping the same category is fine even if it was disabled
+        if expense.category_id != Some(category_id) {
+            categories::check_available(db.as_mut(), user.user_id, category_id, "expenses").await?;
+        }
     }
 
     sqlx::query!(
@@ -407,12 +414,16 @@ pub async fn predict_category(
     user: AuthenticatedUser,
 ) -> Result<Json<i64>, Error> {
     let category_id = sqlx::query_scalar!(
-        "SELECT category_id FROM expenses_view WHERE user_id = ? AND name = ? order by id desc limit 1",
+        "SELECT c.id
+        FROM expenses e
+        JOIN categories c ON c.id = e.category_id
+        WHERE e.user_id = ? AND e.name = ? AND c.active
+        ORDER BY e.id DESC
+        LIMIT 1",
         user.user_id, name
     )
     .fetch_optional(db.as_mut())
     .await?
-    .flatten()
     .unwrap_or(0);
 
     Ok(Json(category_id))

@@ -6,7 +6,7 @@ edition = "2021"
 # See more keys and their definitions at https://doc.rust-lang.org/cargo/reference/manifest.html
 
 [workspace]
-members = [".", "entity"]
+members = [".", "entity", "migration"]
 
 [dependencies]
 rocket = { version ="0.5.1", features = ["secrets", "json"] }
@@ -15,6 +15,7 @@ serde_json = "1.0.133"
 sqlx = { version = "0.7.4", features = ["time", "bigdecimal"] }
 chrono = { version = "0.4.38", features = ["serde"] }
 entity = { path = "entity" }
+migration = { path = "migration" }
 
 time = { version = "0.3.37", features = ["serde","serde-human-readable", "local-offset"] }
 

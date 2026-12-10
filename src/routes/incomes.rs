@@ -22,7 +22,7 @@ pub fn routes() -> Vec<Route> {
 #[post("/save_income?<obs>&<category_id>&<value>&<date>")]
 pub async fn save_income(mut db: Connection<Logs>, category_id: Option<i64>, obs: Option<&str>, value: f64, date: &str, user: AuthenticatedUser) -> Result<String, Error> {
     if let Some(category_id) = category_id {
-        categories::check_owner(db.as_mut(), user.user_id, category_id, "incomes").await?;
+        categories::check_available(db.as_mut(), user.user_id, category_id, "incomes").await?;
     }
 
     let now = OffsetDateTime::now_utc(); //.to_offset(offset!(-3))
@@ -61,7 +61,14 @@ pub async fn edit_income(
     user: AuthenticatedUser,
 ) -> Result<String, Error> {
     if let Some(category_id) = category_id {
-        categories::check_owner(db.as_mut(), user.user_id, category_id, "incomes").await?;
+        let income = incomes::find_by_id(db.as_mut(), user.user_id, id)
+            .await?
+            .ok_or(Error::NotFound)?;
+
+        // Keeping the same category is fine even if it was disabled
+        if income.category_id != Some(category_id) {
+            categories::check_available(db.as_mut(), user.user_id, category_id, "incomes").await?;
+        }
     }
 
     sqlx::query!(

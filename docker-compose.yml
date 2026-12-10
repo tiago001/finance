@@ -14,10 +14,8 @@ services:
       MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:?set it in .env}
     volumes:
       - db-data:/var/lib/mysql
-      # Runs only when the volume is empty, that is, on the first start
-      - ./schema.sql:/docker-entrypoint-initdb.d/schema.sql:ro
     healthcheck:
-      # TCP on purpose: it only answers after schema.sql has been imported
+      # TCP on purpose: it only answers after the first-start setup is done
       test: ["CMD", "mysqladmin", "ping", "-h127.0.0.1", "--silent"]
       interval: 3s
       timeout: 5s

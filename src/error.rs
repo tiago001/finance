@@ -13,6 +13,9 @@ const INVALID_VALUE_CODES: [u16; 6] = [
     1525, // invalid date in a comparison
 ];
 
+/// MySQL refuses to delete a record that others still point to.
+const IN_USE_CODE: u16 = 1451;
+
 /// What a handler can fail with. Return `Result<_, Error>` and use `?`.
 #[derive(thiserror::Error, Debug)]
 pub enum Error {
@@ -32,17 +35,20 @@ impl Error {
             Error::Unauthenticated => Status::Unauthorized,
             Error::NotFound => Status::NotFound,
             Error::InvalidInput(_) => Status::BadRequest,
-            Error::Database(e) if is_invalid_value(e) => Status::BadRequest,
-            Error::Database(_) => Status::InternalServerError,
+            Error::Database(e) => match mysql_code(e) {
+                Some(IN_USE_CODE) => Status::Conflict,
+                Some(code) if INVALID_VALUE_CODES.contains(&code) => Status::BadRequest,
+                _ => Status::InternalServerError,
+            },
         }
     }
 }
 
-fn is_invalid_value(error: &sqlx::Error) -> bool {
+fn mysql_code(error: &sqlx::Error) -> Option<u16> {
     error
         .as_database_error()
         .and_then(|e| e.try_downcast_ref::<MySqlDatabaseError>())
-        .is_some_and(|e| INVALID_VALUE_CODES.contains(&e.number()))
+        .map(|e| e.number())
 }
 
 impl<'r> Responder<'r, 'static> for Error {
@@ -53,10 +59,10 @@ impl<'r> Responder<'r, 'static> for Error {
 
         if let Error::Database(_) | Error::InvalidInput(_) = self {
             let (method, path) = (req.method(), req.uri().path());
-            if status == Status::BadRequest {
-                warn!("{} {}: {}", method, path, self);
-            } else {
+            if status == Status::InternalServerError {
                 error!("{} {}: {}", method, path, self);
+            } else {
+                warn!("{} {}: {}", method, path, self);
             }
         }
 
