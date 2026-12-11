@@ -69,7 +69,7 @@ pub async fn settings(
             OR EXISTS(SELECT 1 FROM incomes i WHERE i.category_id = c.id)) as "in_use!: bool"
         FROM categories c
         WHERE c.user_id = ?
-        ORDER BY c.active DESC, c.id"#,
+        ORDER BY c.active DESC, c.category"#,
         user.user_id
     )
     .fetch_all(db.as_mut())

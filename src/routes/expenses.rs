@@ -222,7 +222,7 @@ pub async fn search_expenses_category(
     let last_date = parse_date(value2)?;
 
     let stream = sqlx::query_as!(Record, "SELECT sum(value) as sum, category, month(`date`) as month
-        FROM expenses_view WHERE `date` between ? and ? and user_id = ? group by category,month(`date`) order by 3,2",
+        FROM expenses_view WHERE `date` between ? and ? and user_id = ? group by category,month(`date`) order by category, month",
         value1, value2, user.user_id)
         .fetch_all(db.as_mut())
         .await?;

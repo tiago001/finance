@@ -4,7 +4,7 @@ use rocket_db_pools::sqlx::{self, MySqlConnection};
 use crate::error::Error;
 
 /// All categories of a user for one `category_type` ("expenses" or "incomes"),
-/// including the disabled ones. Use it to look through the history.
+/// including the disabled ones, which come last. Use it to look through the history.
 pub async fn find_by_type(
     db: &mut MySqlConnection,
     user_id: i64,
@@ -14,7 +14,8 @@ pub async fn find_by_type(
         Categories,
         r#"SELECT id, category_type, category, user_id, budget, created_date, active as "active: bool"
         FROM categories
-        WHERE user_id = ? and category_type = ?"#,
+        WHERE user_id = ? and category_type = ?
+        ORDER BY active DESC, category"#,
         user_id,
         category_type
     )
@@ -34,7 +35,8 @@ pub async fn find_selectable(
         Categories,
         r#"SELECT id, category_type, category, user_id, budget, created_date, active as "active: bool"
         FROM categories
-        WHERE user_id = ? and category_type = ? and (active or id = ?)"#,
+        WHERE user_id = ? and category_type = ? and (active or id = ?)
+        ORDER BY active DESC, category"#,
         user_id,
         category_type,
         current
